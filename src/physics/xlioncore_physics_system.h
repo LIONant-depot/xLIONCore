@@ -23,6 +23,7 @@
 #include "plugins/xgeom_static.plugin/source/xgeom_static.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_ragdoll_runtime.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_balancer.h"
+#include "dependencies/xAnimation/source/adapters/xanimation_gait.h"
 #include <algorithm>
 #include <memory>
 #include <chrono>
@@ -97,6 +98,14 @@ namespace xlioncore::physics
         std::vector<xanimation::rigid> m_BalPrev;
         std::vector<xanimation::rigid> m_BalAnim;                   // (E66: the animation's targets the balancer works from each physics step)                   // (its last targets as the balancer changed them: the feed-forward motor's previous)
         int                         m_nSteps = 0;
+        // Gait mode (RagdollWalk, 2026-11-21): an unsupported tracked ragdoll WALKS (xanimation::gait) instead of the push-recovery balancer -
+        // its own steps toward the request (a heading and a world velocity), every physics step (Before in ApplySupport, After between the step and
+        // the capture). NaN heading: keep the one it walks on.
+        bool                        m_bWalk = false;
+        xanimation::gait            m_Gait;
+        float                       m_WalkHeading = 0;
+        xmath::fvec3                m_WalkVel{ 0, 0, 0 };
+        int                         m_WalkSteps = 0;
 
         ragdoll() = default;
         ragdoll(const ragdoll&) = delete;
@@ -227,6 +236,11 @@ namespace xlioncore::physics
                 auto& R = *p;
                 if (R.m_bTrackSupported && !R.m_TrackTarget.empty() && !R.m_Runtime.m_Box.m_Bodies.empty() && Dt > 0)
                     b3Body_SetTargetTransform(R.m_Runtime.m_Box.m_Bodies[0], b3MakeWorldTransform(xanimation::ToB3(R.m_TrackTarget[0])), Dt, true);
+                if (R.m_bWalk && R.m_Gait.Ready() && !R.m_bTrackSupported && Dt > 0)
+                {   // (gait mode: its targets, strengths and torques before each step)
+                    R.m_Gait.Before(R.m_Runtime.m_Box, R.m_Graph, R.m_Runtime.m_Cur, std::isnan(R.m_WalkHeading) ? R.m_Gait.Heading() : R.m_WalkHeading, R.m_WalkVel, Dt, R.m_TrackGain);
+                    continue;
+                }
                 if (R.m_TrackGravityFF <= 0 || R.m_bTrackSupported || R.m_TrackTarget.empty() || !R.m_Balancer.Ready()) continue;
                 if (!R.m_BalAnim.empty() && Dt > 0)     // (E66: the balancer each physics step - its targets from the animation's, its clock the physics')
                 {
@@ -583,6 +597,9 @@ namespace xlioncore::physics
                 ApplySupport(pGame->m_Time.m_FixedDeltaTime);
                 for (auto& p : m_Ragdolls) p->RecordBeforeStep();
                 m_Backend.Step(pGame->m_Time.m_FixedDeltaTime);
+                for (auto& p : m_Ragdolls)      // (gait mode: its step clock and touchdown read the bodies before the capture, the contacts after the step)
+                    if (p->m_bWalk && p->m_Gait.Ready() && !p->m_bTrackSupported && p->m_Gait.After(p->m_Runtime.m_Box, p->m_Graph, p->m_Runtime.m_Cur, pGame->m_Time.m_FixedDeltaTime))
+                        { ++p->m_WalkSteps; if (p->m_WalkSteps <= 3 || p->m_WalkSteps % 10 == 0) { const auto& H = p->m_Runtime.m_Cur[0].m_P; std::printf("[Gait] step %d: hips %.2f %.2f %.2f\n", p->m_WalkSteps, H.m_X, H.m_Y, H.m_Z); std::fflush(stdout); } }
                 for (auto& p : m_Ragdolls) { xanimation::CaptureRagdoll(p->m_Runtime); p->MeasureTracking(); p->RecordAfterStep(); }
                 SendSensorEvents();
                 RunConnector(1);

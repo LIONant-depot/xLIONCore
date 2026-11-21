@@ -351,7 +351,26 @@ namespace xlioncore::physics
                 b3ShapeId Sh[8]; const int n = b3Body_GetShapes(Id, Sh, 8);
                 for (int k = 0; k < n; ++k) { auto F = b3Shape_GetFilter(Sh[k]); F.groupIndex = -7; b3Shape_SetFilter(Sh[k], F, true); }
             }
-        if (P.m_GravityFF > 0 && !P.m_bSupported)         // R2: its balance (xanimation::balancer) changes the targets - a step, level feet
+        if (R.m_bWalk && !P.m_bSupported)                 // gait mode (RagdollWalk): its own steps, every physics step (system::ApplySupport)
+        {
+            if (!R.m_Gait.Ready())
+            {   // the legs: the root body's children with a chain of two below (thigh -> shin -> foot); the facing: from the ankles toward the feet's centres
+                std::vector<int> Kid(G.m_Bodies.size(), -1); for (const auto& J : G.m_Joints) if (Kid[std::size_t(J.m_BodyA)] < 0) Kid[std::size_t(J.m_BodyA)] = J.m_BodyB;
+                xanimation::gait::leg Legs[2]; int n = 0; xmath::fvec3 Toe(0, 0, 0);
+                for (const auto& J : G.m_Joints)
+                    if (J.m_BodyA == 0 && n < 2) { const int t = J.m_BodyB, c = Kid[std::size_t(t)], f = c >= 0 ? Kid[std::size_t(c)] : -1; if (f < 0) continue;
+                        Legs[n++] = { G.m_Bodies[std::size_t(t)].m_Bone, G.m_Bodies[std::size_t(c)].m_Bone, G.m_Bodies[std::size_t(f)].m_Bone };
+                        for (const auto& Jf : G.m_Joints) if (Jf.m_BodyB == f) Toe = Toe + (xanimation::FromB3(b3Body_GetWorldCenter(Box.m_Bodies[std::size_t(f)])) - (R.m_Runtime.m_Cur[std::size_t(f)] * Jf.m_FrameB).m_P); }
+                if (n == 2)
+                {
+                    R.m_Gait.Begin(G, R.m_Runtime.m_Cur, Cur, BoneCur, Legs, std::atan2(Toe.m_X, Toe.m_Z));
+                    R.m_SubSteps = std::max(R.m_SubSteps, 16);
+                }
+                std::printf("[Gait] %s\n", R.m_Gait.Ready() ? "on: walking by its own steps" : "NOT on (no two legs of three bodies under the root)"); std::fflush(stdout);
+            }
+            R.m_BalAnim.clear();
+        }
+        else if (P.m_GravityFF > 0 && !P.m_bSupported)    // R2: its balance (xanimation::balancer) changes the targets - a step, level feet
         {
             if (!R.m_bBalBegun)
             {
@@ -407,6 +426,8 @@ namespace xlioncore::physics
     }
 
     bool RagdollBalanceGaveUp( const ragdoll& R ) noexcept { return R.m_bBalBegun && R.m_Balancer.GaveUp(); }
+    void RagdollWalk( ragdoll& R, float Heading, const xmath::fvec3& Velocity ) noexcept { R.m_bWalk = true; R.m_WalkHeading = Heading; R.m_WalkVel = xmath::fvec3(Velocity.m_X, 0, Velocity.m_Z); }
+    int  RagdollWalkSteps( const ragdoll& R ) noexcept { return R.m_bWalk && R.m_Gait.Ready() ? R.m_WalkSteps : -1; }
 
     void MakeRagdollHitShapes( ragdoll& R, std::uint64_t Entity ) noexcept
     {

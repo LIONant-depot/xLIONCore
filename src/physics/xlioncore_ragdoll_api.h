@@ -61,6 +61,13 @@ namespace xlioncore::physics
     // rotation from its target, degrees (pWorldRms: the same over each body's world rotation, which adds up down a limb).
     XLIONCORE_API float TrackRagdoll( ragdoll& Ragdoll, std::span<const xanimation::rigid> BonePrev, std::span<const xanimation::rigid> BoneCur, float Dt, const ragdoll_tracking& Params, float* pWorldRms = nullptr ) noexcept;
 
+    // Gait mode (2026-11-21, xanimation::gait): an UNSUPPORTED tracked ragdoll walks by its own steps instead of balancing in place - call
+    // before TrackRagdoll every frame with the request: Heading (radians, +z = (sin, 0, cos); NaN: keep its own) and Velocity (world, m/s,
+    // horizontal). It begins on the next TrackRagdoll (the standing pose = that frame's animation) and runs every physics step; the request is
+    // held to what the body can do (top speed, backward speed, acceleration, turn rate). Steps(): its steps so far (-1: not walking).
+    XLIONCORE_API void RagdollWalk( ragdoll& Ragdoll, float Heading, const xmath::fvec3& Velocity ) noexcept;
+    XLIONCORE_API int  RagdollWalkSteps( const ragdoll& Ragdoll ) noexcept;
+
     // R3b' (contract 2.2): an interaction event on a ragdoll - Impulse (N s) at the world Point, on the body nearest it, applied right
     // before the next physics step and only once per EventId in this game world (the ledger: the same event sent again is dropped and logged)
     XLIONCORE_API void HitRagdoll( xecs::game_mgr::instance& GameMgr, ragdoll& Ragdoll, std::uint64_t EventId, const xmath::fvec3& Point, const xmath::fvec3& Impulse ) noexcept;

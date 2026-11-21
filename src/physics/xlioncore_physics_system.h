@@ -599,7 +599,7 @@ namespace xlioncore::physics
                 m_Backend.Step(pGame->m_Time.m_FixedDeltaTime);
                 for (auto& p : m_Ragdolls)      // (gait mode: its step clock and touchdown read the bodies before the capture, the contacts after the step)
                     if (p->m_bWalk && p->m_Gait.Ready() && !p->m_bTrackSupported && p->m_Gait.After(p->m_Runtime.m_Box, p->m_Graph, p->m_Runtime.m_Cur, pGame->m_Time.m_FixedDeltaTime))
-                        { ++p->m_WalkSteps; if (p->m_WalkSteps <= 3 || p->m_WalkSteps % 10 == 0) { const auto& H = p->m_Runtime.m_Cur[0].m_P; std::printf("[Gait] step %d: hips %.2f %.2f %.2f\n", p->m_WalkSteps, H.m_X, H.m_Y, H.m_Z); std::fflush(stdout); } }
+                        { ++p->m_WalkSteps; if (p->m_WalkSteps <= 3 || p->m_WalkSteps % 10 == 0) { const auto& H = p->m_Runtime.m_Cur[0].m_P; std::printf("[Gait] step %d: hips %.2f %.2f %.2f, heading asked %.0f walked %.0f deg, speed asked %.2f (%.2f %.2f)\n", p->m_WalkSteps, H.m_X, H.m_Y, H.m_Z, p->m_WalkHeading * 57.29578f, p->m_Gait.Heading() * 57.29578f, std::hypot(p->m_WalkVel.m_X, p->m_WalkVel.m_Z), p->m_WalkVel.m_X, p->m_WalkVel.m_Z); std::fflush(stdout); } }
                 for (auto& p : m_Ragdolls) { xanimation::CaptureRagdoll(p->m_Runtime); p->MeasureTracking(); p->RecordAfterStep(); }
                 SendSensorEvents();
                 RunConnector(1);

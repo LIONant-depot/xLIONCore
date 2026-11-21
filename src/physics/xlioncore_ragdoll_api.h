@@ -67,6 +67,7 @@ namespace xlioncore::physics
     // held to what the body can do (top speed, backward speed, acceleration, turn rate). Steps(): its steps so far (-1: not walking).
     XLIONCORE_API void RagdollWalk( ragdoll& Ragdoll, float Heading, const xmath::fvec3& Velocity ) noexcept;
     XLIONCORE_API int  RagdollWalkSteps( const ragdoll& Ragdoll ) noexcept;
+    XLIONCORE_API bool RagdollWalkHeading( const ragdoll& Ragdoll, float& Heading ) noexcept;     // the heading it walks on (radians); false: not walking
 
     // R3b' (contract 2.2): an interaction event on a ragdoll - Impulse (N s) at the world Point, on the body nearest it, applied right
     // before the next physics step and only once per EventId in this game world (the ledger: the same event sent again is dropped and logged)

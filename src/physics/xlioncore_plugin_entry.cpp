@@ -362,8 +362,13 @@ namespace xlioncore::physics
                         Legs[n++] = { G.m_Bodies[std::size_t(t)].m_Bone, G.m_Bodies[std::size_t(c)].m_Bone, G.m_Bodies[std::size_t(f)].m_Bone };
                         for (const auto& Jf : G.m_Joints) if (Jf.m_BodyB == f) Toe = Toe + (xanimation::FromB3(b3Body_GetWorldCenter(Box.m_Bodies[std::size_t(f)])) - (R.m_Runtime.m_Cur[std::size_t(f)] * Jf.m_FrameB).m_P); }
                 if (n == 2)
-                {
-                    R.m_Gait.Begin(G, R.m_Runtime.m_Cur, Cur, BoneCur, Legs, std::atan2(Toe.m_X, Toe.m_Z));
+                {   // (the facing: perpendicular to the hip line - thigh to thigh - the toes only choose which way; the toes alone were off: Lilly's feet
+                    // point out, and an explicit heading then made her walk at an angle to her facing and fall)
+                    const auto Th0 = R.m_Runtime.m_Cur[std::size_t(G.m_BoneBody[std::size_t(Legs[0].m_Thigh)])].m_P, Th1 = R.m_Runtime.m_Cur[std::size_t(G.m_BoneBody[std::size_t(Legs[1].m_Thigh)])].m_P;
+                    const auto Hl = Th0 - Th1; xmath::fvec3 F(Hl.m_Z, 0, -Hl.m_X); if (F.Dot(Toe) < 0) F = F * -1.0f;
+                    const float Y0 = std::atan2(F.m_X, F.m_Z);
+                    std::printf("[Gait] facing %.0f deg (hip line; the toes said %.0f)\n", Y0 * 57.29578f, std::atan2(Toe.m_X, Toe.m_Z) * 57.29578f); std::fflush(stdout);
+                    R.m_Gait.Begin(G, R.m_Runtime.m_Cur, Cur, BoneCur, Legs, Y0);
                     R.m_SubSteps = std::max(R.m_SubSteps, 16);
                 }
                 std::printf("[Gait] %s\n", R.m_Gait.Ready() ? "on: walking by its own steps" : "NOT on (no two legs of three bodies under the root)"); std::fflush(stdout);
@@ -428,6 +433,7 @@ namespace xlioncore::physics
     bool RagdollBalanceGaveUp( const ragdoll& R ) noexcept { return R.m_bBalBegun && R.m_Balancer.GaveUp(); }
     void RagdollWalk( ragdoll& R, float Heading, const xmath::fvec3& Velocity ) noexcept { R.m_bWalk = true; R.m_WalkHeading = Heading; R.m_WalkVel = xmath::fvec3(Velocity.m_X, 0, Velocity.m_Z); }
     int  RagdollWalkSteps( const ragdoll& R ) noexcept { return R.m_bWalk && R.m_Gait.Ready() ? R.m_WalkSteps : -1; }
+    bool RagdollWalkHeading( const ragdoll& R, float& Heading ) noexcept { if (!(R.m_bWalk && R.m_Gait.Ready())) return false; Heading = R.m_Gait.Heading(); return true; }
 
     void MakeRagdollHitShapes( ragdoll& R, std::uint64_t Entity ) noexcept
     {

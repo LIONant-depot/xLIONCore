@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace xlioncore::physics
 {
@@ -56,11 +57,19 @@ namespace xlioncore::physics
         float   m_FeedForward = 0.3f;   // the velocity motor's torque cap, in spring torques per radian (0: spring only)
         bool    m_bSupported  = true;
         std::span<const float> m_JointTone;     // KD4b: a stiffness factor per joint of the graph (empty: all 1)
+        float   m_RootAssist  = 0.0f;   // a capped push of the root body toward the animated root (residual force control, Yuan & Kitani 2020): the cap in
+                                        // units of the body's weight (0: off; 0.1: at most 10 % of M g, and its torque at most that force x 0.3 m). Not physical
+                                        // (R114: no magic) - a measured dial: RagdollRootAssistUsed says how much it pushed
         float   m_GravityFF   = 0.0f;   // R2 stage 2a: each joint also holds the side away from the feet against gravity (equal and opposite
                                         // torque pairs before every step; the feet: the two lowest bodies; shares by how near the COM is over each), times this
     };
     // Returns how far the joints were from their targets after each physics step since the last call (-1: no step ran): the rms over the joints of each joint's
     // rotation from its target, degrees (pWorldRms: the same over each body's world rotation, which adds up down a limb).
+    XLIONCORE_API float RagdollPoseDistance( const ragdoll& Ragdoll, std::span<const xanimation::rigid> BoneWorld, std::vector<std::pair<int, float>>* pPerBody = nullptr, float* pDrift = nullptr ) noexcept;     // (pPerBody: each body's bone and angle, rad)     // R135: rms rad, each body vs the pose's, both relative to the root body
+    // PHC (Luo 2023) / MaskedMimic (Tessler 2024) tracking measures of the ragdoll against a pose: the mean distance of every body's origin from the
+    // pose's (metres), globally (G-MPJPE: drift counts) and with both roots at the same place (MPJPE: the articulation)
+    XLIONCORE_API bool RagdollMpjpe( const ragdoll& Ragdoll, std::span<const xanimation::rigid> BoneWorld, float& Global, float& RootRelative ) noexcept;
+    XLIONCORE_API float RagdollRootAssistUsed( ragdoll& Ragdoll ) noexcept;     // the mean root-assist force since the last call, in units of M g (then reset)
     XLIONCORE_API float TrackRagdoll( ragdoll& Ragdoll, std::span<const xanimation::rigid> BonePrev, std::span<const xanimation::rigid> BoneCur, float Dt, const ragdoll_tracking& Params, float* pWorldRms = nullptr ) noexcept;
 
     // Gait mode (2026-11-21, xanimation::gait): an UNSUPPORTED tracked ragdoll walks by its own steps instead of balancing in place - call

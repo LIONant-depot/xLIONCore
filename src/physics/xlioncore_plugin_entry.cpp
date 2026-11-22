@@ -397,6 +397,7 @@ namespace xlioncore::physics
         R.m_TrackTone.assign(P.m_JointTone.begin(), P.m_JointTone.end()); R.m_TrackPrev = Prev; R.m_TrackGain = P.m_Gain; R.m_TrackDamping = P.m_Damping; R.m_TrackFF = P.m_FeedForward; R.m_TrackDt = Dt; R.m_bTrackSupported = P.m_bSupported;
         R.m_TrackTarget = Cur;              // (the steps until the next call pull toward these: ragdoll::MeasureTracking measures each)
         R.m_TrackGravityFF = P.m_bSupported ? 0.0f : P.m_GravityFF;
+        R.m_RootAssist = P.m_bSupported ? 0.0f : P.m_RootAssist;
         // What the steps since the last call measured: per joint (returned) and per body in the world; -1 when no step ran since
         float Out = -1;
         if (R.m_StepN > 0)
@@ -431,6 +432,29 @@ namespace xlioncore::physics
         }
     }
 
+    float RagdollPoseDistance( const ragdoll& R, std::span<const xanimation::rigid> BW, std::vector<std::pair<int, float>>* pPerBody, float* pDrift ) noexcept
+    {
+        const auto& G = R.m_Graph; const auto& Cur = R.m_Runtime.m_Cur; if (Cur.size() != G.m_Bodies.size() || G.m_Bodies.empty()) return 1e9f;
+        auto Pose = [&](std::size_t b) { const auto& B = G.m_Bodies[b]; return std::size_t(B.m_Bone) < BW.size() ? xanimation::BodyFromBone(BW[std::size_t(B.m_Bone)], B).m_Q : xmath::fquat::fromIdentity(); };
+        const auto P0 = Pose(0).ConjugateCopy(), C0 = Cur[0].m_Q.ConjugateCopy(); double S = 0;
+        if (pDrift) { const auto& B = G.m_Bodies[0]; const auto H = std::size_t(B.m_Bone) < BW.size() ? xanimation::BodyFromBone(BW[std::size_t(B.m_Bone)], B).m_P : Cur[0].m_P;
+                      *pDrift = std::hypot(H.m_X - Cur[0].m_P.m_X, H.m_Z - Cur[0].m_P.m_Z); }
+        for (std::size_t b = 1; b < G.m_Bodies.size(); ++b)
+        {
+            const auto D = ((P0 * Pose(b)).ConjugateCopy() * (C0 * Cur[b].m_Q)).NormalizeCopy(); const float w = std::min(std::fabs(D.m_W), 1.0f);
+            const float a = 2 * std::acos(w); S += double(a) * a; if (pPerBody) pPerBody->push_back({ G.m_Bodies[b].m_Bone, a });
+        }
+        return float(std::sqrt(S / double(G.m_Bodies.size() - 1)));
+    }
+    bool RagdollMpjpe( const ragdoll& R, std::span<const xanimation::rigid> BW, float& Gl, float& Rr ) noexcept
+    {
+        const auto& G = R.m_Graph; const auto& Cur = R.m_Runtime.m_Cur; if (Cur.size() != G.m_Bodies.size() || G.m_Bodies.empty()) return false;
+        auto P = [&](std::size_t b) { const auto& B = G.m_Bodies[b]; return std::size_t(B.m_Bone) < BW.size() ? xanimation::BodyFromBone(BW[std::size_t(B.m_Bone)], B).m_P : Cur[b].m_P; };
+        const auto O = P(0) - Cur[0].m_P; double g = 0, r = 0;
+        for (std::size_t b = 0; b < G.m_Bodies.size(); ++b) { const auto d = P(b) - Cur[b].m_P; g += d.Length(); r += (d - O).Length(); }
+        Gl = float(g / double(G.m_Bodies.size())); Rr = float(r / double(G.m_Bodies.size())); return true;
+    }
+    float RagdollRootAssistUsed( ragdoll& R ) noexcept { const float a = R.m_AssistN ? float(R.m_AssistSum / R.m_AssistN) : 0.0f; R.m_AssistSum = 0; R.m_AssistN = 0; return a; }
     bool RagdollBalanceGaveUp( const ragdoll& R ) noexcept { return R.m_bBalBegun && R.m_Balancer.GaveUp(); }
     void RagdollWalk( ragdoll& R, float Heading, const xmath::fvec3& Velocity ) noexcept { R.m_bWalk = true; R.m_WalkHeading = Heading; R.m_WalkVel = xmath::fvec3(Velocity.m_X, 0, Velocity.m_Z); }
     int  RagdollWalkSteps( const ragdoll& R ) noexcept { return R.m_bWalk && R.m_Gait.Ready() ? R.m_WalkSteps : -1; }

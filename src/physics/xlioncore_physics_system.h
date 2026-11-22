@@ -93,6 +93,8 @@ namespace xlioncore::physics
         float                       m_TrackGain = 0, m_TrackDamping = 1, m_TrackFF = 0, m_TrackDt = 0;
         std::vector<float>          m_TrackTone;                    // KD4b: TrackRagdoll's last per-joint tone (recorded with each step)
         bool                        m_bTrackSupported = false;
+        float                       m_RootAssist = 0;               // ragdoll_tracking::m_RootAssist (the cap, x M g)
+        double                      m_AssistSum = 0; int m_AssistN = 0;     // the force it used (x M g), for RagdollRootAssistUsed
         float                       m_TrackGravityFF = 0;           // R2 (ragdoll_tracking::m_GravityFF): its balance (xanimation::balancer), begun on the first call
         xanimation::balancer        m_Balancer;
         bool                        m_bBalBegun = false;
@@ -257,6 +259,19 @@ namespace xlioncore::physics
                 auto& R = *p;
                 if (R.m_bTrackSupported && !R.m_TrackTarget.empty() && !R.m_Runtime.m_Box.m_Bodies.empty() && Dt > 0)
                     b3Body_SetTargetTransform(R.m_Runtime.m_Box.m_Bodies[0], b3MakeWorldTransform(xanimation::ToB3(R.m_TrackTarget[0])), Dt, true);
+                if (R.m_RootAssist > 0 && !R.m_bTrackSupported && !R.m_TrackTarget.empty() && !R.m_Runtime.m_Box.m_Bodies.empty() && Dt > 0)
+                {   // the root assist: a critically damped spring (1.5 Hz) of the root body toward the animated root, force and torque capped
+                    const auto Bd = R.m_Runtime.m_Box.m_Bodies[0]; float M = 0; for (const auto& B : R.m_Graph.m_Bodies) M += B.m_Mass;
+                    const auto T = R.m_TrackTarget[0]; const auto C = b3Body_GetPosition(Bd); const auto V = b3Body_GetLinearVelocity(Bd); const auto W = b3Body_GetAngularVelocity(Bd);
+                    const float w = 2 * 3.14159265f * 1.5f, k = M * w * w, d = 2 * M * w, Cap = R.m_RootAssist * M * 9.81f;
+                    xmath::fvec3 F((T.m_P.m_X - C.x) * k - V.x * d, (T.m_P.m_Y - C.y) * k - V.y * d, (T.m_P.m_Z - C.z) * k - V.z * d);
+                    const float Fn = F.Length(); if (Fn > Cap) F = F * (Cap / Fn);
+                    const auto Q = b3Body_GetRotation(Bd); const xmath::fquat Qb(Q.v.x, Q.v.y, Q.v.z, Q.s); auto E = (T.m_Q * Qb.ConjugateCopy()).NormalizeCopy(); if (E.m_W < 0) E = xmath::fquat(-E.m_X, -E.m_Y, -E.m_Z, -E.m_W);
+                    const float I = M * 0.05f, kr = I * w * w, dr = 2 * I * w, TCap = Cap * 0.3f;
+                    xmath::fvec3 Tq(2 * E.m_X * kr - W.x * dr, 2 * E.m_Y * kr - W.y * dr, 2 * E.m_Z * kr - W.z * dr); const float Tn = Tq.Length(); if (Tn > TCap) Tq = Tq * (TCap / Tn);
+                    b3Body_ApplyForceToCenter(Bd, b3Vec3{ F.m_X, F.m_Y, F.m_Z }, true); b3Body_ApplyTorque(Bd, b3Vec3{ Tq.m_X, Tq.m_Y, Tq.m_Z }, true);
+                    R.m_AssistSum += F.Length() / (M * 9.81f); ++R.m_AssistN;
+                }
                 if (R.m_pPose && Dt > 0) { R.StepPoseGoal(Dt); continue; }     // (pose-goal mode: the student's targets before each step)
                 if (R.m_bWalk && R.m_Gait.Ready() && !R.m_bTrackSupported && Dt > 0)
                 {   // (gait mode: its targets, strengths and torques before each step)

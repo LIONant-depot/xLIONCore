@@ -113,6 +113,7 @@ namespace xlioncore::physics
         std::unique_ptr<xanimation::pose_student> m_pPose;
         std::string                 m_PoseDir;
         bool                        m_bPosePD = false;              // the direct pose PD reference follower instead of the student
+        bool                        m_PoseFloorSet = false;         // the floor was found (RagdollPoseGoal with FloorY NaN finds it once)
         std::vector<xmath::fquat>   m_PoseTargets;                  // the last accepted targets (one per driven joint)
 
         // pose-goal mode, right before a physics step (the game world's ApplySupport and the editor's StepRagdollWorld: one path); its clock

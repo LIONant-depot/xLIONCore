@@ -436,7 +436,7 @@ namespace xlioncore::physics
     int  RagdollWalkSteps( const ragdoll& R ) noexcept { return R.m_bWalk && R.m_Gait.Ready() ? R.m_WalkSteps : -1; }
     bool RagdollWalkHeading( const ragdoll& R, float& Heading ) noexcept { if (!(R.m_bWalk && R.m_Gait.Ready())) return false; Heading = R.m_Gait.Heading(); return true; }
 
-    bool RagdollPoseGoal( ragdoll& R, const char* pDir, const xanimation::pose_intention& I, float FloorY, bool bDirectPD, std::string* pWhy ) noexcept
+    bool RagdollPoseGoal( ragdoll& R, const char* pDir, const pose_reader* pRead, const xanimation::pose_intention& I, float FloorY, bool bDirectPD, std::string* pWhy ) noexcept
     {
         auto Refuse = [&](const std::string& Why) { if (pWhy) *pWhy = Why; std::printf("[PoseGoal] refused: %s\n", Why.c_str()); std::fflush(stdout); return false; };
         auto& Box = R.m_Runtime.m_Box;
@@ -445,7 +445,7 @@ namespace xlioncore::physics
         {
             auto p = std::make_unique<xanimation::pose_student>(); std::string Err;
             // (the feet and sole spheres are found from the frames now: call it while she stands)
-            if (!p->Load(pDir, Err) || !p->Bind(R.m_Graph, R.m_Runtime.m_Cur, Err)) return Refuse(Err);
+            if (!(pRead ? p->LoadFrom(*pRead, Err) : p->Load(pDir, Err)) || !p->Bind(R.m_Graph, R.m_Runtime.m_Cur, Err)) return Refuse(Err);
             std::array<float, 7> g{}; if (!p->Gains(0, g)) return Refuse("the bundle has no gains.txt (the drives it was trained with)");
             for (std::size_t i = 0; i < p->DrivenJoints().size(); ++i)
             {
@@ -461,15 +461,40 @@ namespace xlioncore::physics
             if (b3Body_GetType(Box.m_Bodies[0]) != b3_dynamicBody) b3Body_SetType(Box.m_Bodies[0], b3_dynamicBody);
             R.m_SubSteps = std::max(R.m_SubSteps, 16);
             p->SetPrevious(R.m_Runtime.m_Cur);
-            R.m_pPose = std::move(p); R.m_PoseDir = pDir;
+            R.m_pPose = std::move(p); R.m_PoseDir = pDir; R.m_PoseFloorSet = false;
             std::printf("[PoseGoal] on: %s, %zu driven joints\n", pDir, R.m_pPose->DrivenJoints().size()); std::fflush(stdout);
         }
         if (I.m_Mask.size() != R.m_pPose->DrivenJoints().size() || I.m_Goal.size() != I.m_Mask.size())
             return Refuse("the intention has " + std::to_string(I.m_Mask.size()) + " joints, the body drives " + std::to_string(R.m_pPose->DrivenJoints().size()));
+        if (std::isnan(FloorY))
+        {   // (the floor under her soles, as the twin puts it: the lowest colliding sphere's bottom now, 2 mm below; kept for the next intentions)
+            if (R.m_PoseFloorSet) FloorY = R.m_pPose->Floor();
+            else
+            {
+                FloorY = 1e9f;
+                for (std::size_t b = 0; b < R.m_Graph.m_Bodies.size(); ++b)
+                    for (const auto& S : R.m_Graph.m_Bodies[b].m_Shapes)
+                        if (S.m_Kind == xanimation::shape_kind::SPHERE && S.m_bCollide) FloorY = std::min(FloorY, R.m_Runtime.m_Cur[b].Apply(S.m_Local.m_P).m_Y - S.m_Radius);
+                if (FloorY > 1e8f) return Refuse("no sole spheres to find the floor from: pass FloorY");
+                FloorY -= 0.002f;
+            }
+        }
+        R.m_PoseFloorSet = true;
         R.m_pPose->SetFloor(FloorY); R.m_bPosePD = bDirectPD; R.m_pPose->Begin(I);
         return true;
     }
-    void  RagdollPoseGoalOff( ragdoll& R ) noexcept { R.m_pPose.reset(); R.m_PoseDir.clear(); }
+    bool RagdollPoseFollow( ragdoll& R, const char* pDir, const pose_reader* pRead, std::span<const xanimation::rigid> BoneCur, float Every, std::string* pWhy ) noexcept
+    {
+        if (R.m_pPose && R.m_PoseDir == (pDir ? pDir : "") && R.m_pPose->Time() < Every - 1e-4f) return true;     // (the current goal is still due)
+        const auto& G = R.m_Graph; std::vector<xmath::fquat> Goal;
+        auto Body = [&](int b) { const auto& B = G.m_Bodies[std::size_t(b)]; return std::size_t(B.m_Bone) < BoneCur.size() ? xanimation::BodyFromBone(BoneCur[std::size_t(B.m_Bone)], B) : xanimation::rigid{}; };
+        for (const auto& J : G.m_Joints)
+            if (J.m_Adapter.m_Type == xanimation::solver_joint_type::SPHERICAL)
+                Goal.push_back(((Body(J.m_BodyA).m_Q * J.m_FrameA.m_Q).ConjugateCopy() * (Body(J.m_BodyB).m_Q * J.m_FrameB.m_Q)).NormalizeCopy());
+        xanimation::pose_intention I; I.m_Goal = std::move(Goal); I.m_Mask.assign(I.m_Goal.size(), 1.0f); I.m_DueS = Every; I.m_HoldS = Every; I.m_Support = -1;
+        return RagdollPoseGoal(R, pDir, pRead, I, std::numeric_limits<float>::quiet_NaN(), false, pWhy);
+    }
+    void  RagdollPoseGoalOff( ragdoll& R ) noexcept { R.m_pPose.reset(); R.m_PoseDir.clear(); R.m_PoseFloorSet = false; }
     float RagdollPoseGoalError( const ragdoll& R ) noexcept { return R.m_pPose ? R.m_pPose->SpecifiedError(R.m_Runtime.m_Cur) : -1.0f; }
 
     void MakeRagdollHitShapes( ragdoll& R, std::uint64_t Entity ) noexcept

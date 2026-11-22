@@ -10,6 +10,7 @@
 #include "xlioncore_physics_api.h"
 #include "dependencies/xAnimation/source/physical/xanimation_body_model.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_pose_student.h"
+#include <functional>
 #include <span>
 #include <string>
 #include <utility>
@@ -77,7 +78,14 @@ namespace xlioncore::physics
     // (the bench's joint settings; limits stay), 16 sub-steps, the root is dynamic; TrackRagdoll then leaves the drives alone. A new call with
     // the same bundle starts a new intention from the body's actual state. FloorY: the ground under her. bDirectPD: the reference follower
     // (the goal where specified, the stance where delegated) instead of the student. Off: RagdollPoseGoalOff (tracking takes the drives back).
-    XLIONCORE_API bool  RagdollPoseGoal( ragdoll& Ragdoll, const char* pBundleDir, const xanimation::pose_intention& Intention, float FloorY, bool bDirectPD, std::string* pWhy ) noexcept;
+    // The bundle: pKey names it (a new key loads it again); pRead gives its files by name (a compiled Locomotion Controller resource), null: the
+    // files of the folder pKey.
+    using pose_reader = std::function<bool(const char* pName, std::string& Bytes)>;
+    XLIONCORE_API bool  RagdollPoseGoal( ragdoll& Ragdoll, const char* pKey, const pose_reader* pRead, const xanimation::pose_intention& Intention, float FloorY, bool bDirectPD, std::string* pWhy ) noexcept;
+    // FloorY NaN: the floor under her soles, found once (the lowest colliding sphere now, as the twin's). RagdollPoseFollow (slice 1's C++ pose
+    // producer): every Every seconds a new intention = the animated pose (BoneCur: world rigid bone frames) on every driven joint, due in Every s;
+    // call it every frame before TrackRagdoll.
+    XLIONCORE_API bool  RagdollPoseFollow( ragdoll& Ragdoll, const char* pKey, const pose_reader* pRead, std::span<const xanimation::rigid> BoneCur, float Every, std::string* pWhy ) noexcept;
     XLIONCORE_API void  RagdollPoseGoalOff( ragdoll& Ragdoll ) noexcept;
     XLIONCORE_API float RagdollPoseGoalError( const ragdoll& Ragdoll ) noexcept;      // the specified joints' RMS error now (rad); -1: not in pose-goal mode
 

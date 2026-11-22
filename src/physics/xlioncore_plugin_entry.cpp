@@ -329,7 +329,7 @@ namespace xlioncore::physics
     {
         const auto& G = R.m_Graph; auto& Box = R.m_Runtime.m_Box;
         if (Box.m_Bodies.empty() || G.m_Bodies.size() != Box.m_Bodies.size() || Dt <= 0) return -1;
-        if (R.m_pPose) return -1;     // (pose-goal mode owns the drives and the root: RagdollPoseGoalOff gives them back)
+        if (R.m_pPose || R.m_pClip) return -1;     // (pose-goal / clip-track mode owns the drives and the root: RagdollPoseGoalOff gives them back)
         std::vector<xanimation::rigid> Cur(G.m_Bodies.size()), Prev(G.m_Bodies.size());
         for (std::size_t i = 0; i < G.m_Bodies.size(); ++i)
         {
@@ -460,6 +460,36 @@ namespace xlioncore::physics
     int  RagdollWalkSteps( const ragdoll& R ) noexcept { return R.m_bWalk && R.m_Gait.Ready() ? R.m_WalkSteps : -1; }
     bool RagdollWalkHeading( const ragdoll& R, float& Heading ) noexcept { if (!(R.m_bWalk && R.m_Gait.Ready())) return false; Heading = R.m_Gait.Heading(); return true; }
 
+    // the learned modes' drive take-over (the bench's settings): the bundle's gains on the driven joints, passive springs and friction off
+    // (limits on), a dynamic root, 16 sub-steps; false: the bundle has no gains
+    template< typename T > static bool TakeDrives( ragdoll& R, const T& P ) noexcept
+    {
+        auto& Box = R.m_Runtime.m_Box; std::array<float, 7> g{}; if (!P.Gains(0, g)) return false;
+        for (std::size_t i = 0; i < P.DrivenJoints().size(); ++i)
+        {
+            P.Gains(i, g); const auto J = Box.m_Joints[P.DrivenJoints()[i]];
+            b3SphericalJoint_SetDriveGains(J, b3Vec3{ g[0], g[1], g[2] }, b3Vec3{ g[3], g[4], g[5] }, g[6]); b3SphericalJoint_EnableDrive(J, true);
+        }
+        for (std::size_t j = 0; j < Box.m_Joints.size(); ++j)
+        {
+            const auto J = Box.m_Joints[j];
+            if (b3Joint_GetType(J) == b3_sphericalJoint) { b3SphericalJoint_EnableSpring(J, false); b3SphericalJoint_EnableMotor(J, false); }
+            else if (b3Joint_GetType(J) == b3_revoluteJoint) { b3RevoluteJoint_EnableSpring(J, false); b3RevoluteJoint_EnableMotor(J, false); }
+        }
+        if (b3Body_GetType(Box.m_Bodies[0]) != b3_dynamicBody) b3Body_SetType(Box.m_Bodies[0], b3_dynamicBody);
+        R.m_SubSteps = std::max(R.m_SubSteps, 16);
+        return true;
+    }
+    // the floor under her soles, as the twin puts it: the lowest colliding sphere's bottom now, 2 mm below (> 1e8: no sole spheres)
+    static float FloorUnder( const ragdoll& R ) noexcept
+    {
+        float FloorY = 1e9f;
+        for (std::size_t b = 0; b < R.m_Graph.m_Bodies.size(); ++b)
+            for (const auto& S : R.m_Graph.m_Bodies[b].m_Shapes)
+                if (S.m_Kind == xanimation::shape_kind::SPHERE && S.m_bCollide) FloorY = std::min(FloorY, R.m_Runtime.m_Cur[b].Apply(S.m_Local.m_P).m_Y - S.m_Radius);
+        return FloorY > 1e8f ? FloorY : FloorY - 0.002f;
+    }
+
     bool RagdollPoseGoal( ragdoll& R, const char* pDir, const pose_reader* pRead, const xanimation::pose_intention& I, float FloorY, bool bDirectPD, std::string* pWhy ) noexcept
     {
         auto Refuse = [&](const std::string& Why) { if (pWhy) *pWhy = Why; std::printf("[PoseGoal] refused: %s\n", Why.c_str()); std::fflush(stdout); return false; };
@@ -467,23 +497,11 @@ namespace xlioncore::physics
         if (!pDir || Box.m_Bodies.empty() || Box.m_Joints.size() != R.m_Graph.m_Joints.size()) return Refuse("no active ragdoll or bundle");
         if (!R.m_pPose || R.m_PoseDir != pDir)
         {
+            R.m_pClip.reset(); R.m_ClipRef = nullptr;
             auto p = std::make_unique<xanimation::pose_student>(); std::string Err;
             // (the feet and sole spheres are found from the frames now: call it while she stands)
             if (!(pRead ? p->LoadFrom(*pRead, Err) : p->Load(pDir, Err)) || !p->Bind(R.m_Graph, R.m_Runtime.m_Cur, Err)) return Refuse(Err);
-            std::array<float, 7> g{}; if (!p->Gains(0, g)) return Refuse("the bundle has no gains.txt (the drives it was trained with)");
-            for (std::size_t i = 0; i < p->DrivenJoints().size(); ++i)
-            {
-                p->Gains(i, g); const auto J = Box.m_Joints[p->DrivenJoints()[i]];
-                b3SphericalJoint_SetDriveGains(J, b3Vec3{ g[0], g[1], g[2] }, b3Vec3{ g[3], g[4], g[5] }, g[6]); b3SphericalJoint_EnableDrive(J, true);
-            }
-            for (std::size_t j = 0; j < Box.m_Joints.size(); ++j)     // (the bench's joint settings: passive springs and friction off, limits on)
-            {
-                const auto J = Box.m_Joints[j];
-                if (b3Joint_GetType(J) == b3_sphericalJoint) { b3SphericalJoint_EnableSpring(J, false); b3SphericalJoint_EnableMotor(J, false); }
-                else if (b3Joint_GetType(J) == b3_revoluteJoint) { b3RevoluteJoint_EnableSpring(J, false); b3RevoluteJoint_EnableMotor(J, false); }
-            }
-            if (b3Body_GetType(Box.m_Bodies[0]) != b3_dynamicBody) b3Body_SetType(Box.m_Bodies[0], b3_dynamicBody);
-            R.m_SubSteps = std::max(R.m_SubSteps, 16);
+            if (!TakeDrives(R, *p)) return Refuse("the bundle has no gains.txt (the drives it was trained with)");
             p->SetPrevious(R.m_Runtime.m_Cur);
             R.m_pPose = std::move(p); R.m_PoseDir = pDir; R.m_PoseFloorSet = false;
             std::printf("[PoseGoal] on: %s, %zu driven joints\n", pDir, R.m_pPose->DrivenJoints().size()); std::fflush(stdout);
@@ -493,15 +511,7 @@ namespace xlioncore::physics
         if (std::isnan(FloorY))
         {   // (the floor under her soles, as the twin puts it: the lowest colliding sphere's bottom now, 2 mm below; kept for the next intentions)
             if (R.m_PoseFloorSet) FloorY = R.m_pPose->Floor();
-            else
-            {
-                FloorY = 1e9f;
-                for (std::size_t b = 0; b < R.m_Graph.m_Bodies.size(); ++b)
-                    for (const auto& S : R.m_Graph.m_Bodies[b].m_Shapes)
-                        if (S.m_Kind == xanimation::shape_kind::SPHERE && S.m_bCollide) FloorY = std::min(FloorY, R.m_Runtime.m_Cur[b].Apply(S.m_Local.m_P).m_Y - S.m_Radius);
-                if (FloorY > 1e8f) return Refuse("no sole spheres to find the floor from: pass FloorY");
-                FloorY -= 0.002f;
-            }
+            else if ((FloorY = FloorUnder(R)) > 1e8f) return Refuse("no sole spheres to find the floor from: pass FloorY");
         }
         R.m_PoseFloorSet = true;
         R.m_pPose->SetFloor(FloorY); R.m_bPosePD = bDirectPD; R.m_pPose->Begin(I);
@@ -518,7 +528,43 @@ namespace xlioncore::physics
         xanimation::pose_intention I; I.m_Goal = std::move(Goal); I.m_Mask.assign(I.m_Goal.size(), 1.0f); I.m_DueS = Every; I.m_HoldS = Every; I.m_Support = -1;
         return RagdollPoseGoal(R, pDir, pRead, I, std::numeric_limits<float>::quiet_NaN(), false, pWhy);
     }
-    void  RagdollPoseGoalOff( ragdoll& R ) noexcept { R.m_pPose.reset(); R.m_PoseDir.clear(); R.m_PoseFloorSet = false; }
+    float RagdollClipTrackStepped( const ragdoll& R ) noexcept { return R.m_pClip ? R.m_ClipAhead : 0.0f; }
+    bool RagdollClipTrack( ragdoll& R, const char* pKey, const pose_reader* pRead, clip_reference Ref, float FloorY, std::string* pWhy ) noexcept
+    {
+        auto Refuse = [&](const std::string& Why) { if (pWhy) *pWhy = Why; std::printf("[ClipTrack] refused: %s\n", Why.c_str()); std::fflush(stdout); return false; };
+        auto& Box = R.m_Runtime.m_Box;
+        if (!pKey || !Ref || Box.m_Bodies.empty() || Box.m_Joints.size() != R.m_Graph.m_Joints.size()) return Refuse("no active ragdoll, bundle or reference");
+        if (!R.m_pClip || R.m_PoseDir != pKey)
+        {
+            RagdollPoseGoalOff(R);
+            auto p = std::make_unique<xanimation::clip_tracker>(); std::string Err;
+            if (!(pRead ? p->LoadFrom(*pRead, Err) : p->Load(pKey, Err)) || !p->Bind(R.m_Graph, R.m_Runtime.m_Cur, Err)) return Refuse(Err);
+            if (!TakeDrives(R, *p)) return Refuse("the bundle has no gains.txt (the drives it was trained with)");
+            if (std::isnan(FloorY) && (FloorY = FloorUnder(R)) > 1e8f) return Refuse("no sole spheres to find the floor from: pass FloorY");
+            p->SetFloor(FloorY); p->SetPrevious(R.m_Runtime.m_Cur);
+            R.m_pClip = std::move(p); R.m_PoseDir = pKey;
+            std::printf("[ClipTrack] on: %s, %zu driven joints, floor %.4f\n", pKey, R.m_pClip->DrivenJoints().size(), FloorY); std::fflush(stdout);
+        }
+        const bool bStart = !R.m_ClipRef; R.m_ClipRef = std::move(Ref); R.m_ClipAhead = 0;
+        if (bStart)
+        {   // the start state's velocities, as the bench and the trainer (reference-state init): each body moves as the reference does over the
+            // next step (linear at the body origin carried to its centre of mass, angular from the rotation change); the pose stays hers
+            std::vector<xanimation::rigid> B1, B2; const float h = 1.0f / 60.0f; R.m_ClipRef(h, B1); R.m_ClipRef(2 * h, B2);
+            for (std::size_t b = 0; b < R.m_Graph.m_Bodies.size() && b < Box.m_Bodies.size(); ++b)
+            {
+                const auto& Bd = R.m_Graph.m_Bodies[b]; if (std::size_t(Bd.m_Bone) >= B1.size() || std::size_t(Bd.m_Bone) >= B2.size()) continue;
+                const auto F1 = xanimation::BodyFromBone(B1[std::size_t(Bd.m_Bone)], Bd), F2 = xanimation::BodyFromBone(B2[std::size_t(Bd.m_Bone)], Bd);
+                const auto Lw = xanimation::clip_tracker::Log(xanimation::clip_tracker::Mul(xanimation::clip_tracker::FQ(F2.m_Q), xanimation::clip_tracker::Cj(xanimation::clip_tracker::FQ(F1.m_Q))));
+                const xmath::fvec3 w(Lw.x / h, Lw.y / h, Lw.z / h), v = (F2.m_P - F1.m_P) * (1.0f / h);
+                const auto Bb = Box.m_Bodies[b]; const auto C = b3Body_GetWorldCenter(Bb); const auto P = b3Body_GetPosition(Bb);
+                const xmath::fvec3 r(C.x - P.x, C.y - P.y, C.z - P.z);
+                b3Body_SetLinearVelocity(Bb, b3Vec3{ v.m_X + w.m_Y * r.m_Z - w.m_Z * r.m_Y, v.m_Y + w.m_Z * r.m_X - w.m_X * r.m_Z, v.m_Z + w.m_X * r.m_Y - w.m_Y * r.m_X });
+                b3Body_SetAngularVelocity(Bb, b3Vec3{ w.m_X, w.m_Y, w.m_Z });
+            }
+        }
+        return true;
+    }
+    void  RagdollPoseGoalOff( ragdoll& R ) noexcept { R.m_pPose.reset(); R.m_pClip.reset(); R.m_ClipRef = nullptr; R.m_PoseDir.clear(); R.m_PoseFloorSet = false; }
     float RagdollPoseGoalError( const ragdoll& R ) noexcept { return R.m_pPose ? R.m_pPose->SpecifiedError(R.m_Runtime.m_Cur) : -1.0f; }
 
     void MakeRagdollHitShapes( ragdoll& R, std::uint64_t Entity ) noexcept

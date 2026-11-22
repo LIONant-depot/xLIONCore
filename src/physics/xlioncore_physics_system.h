@@ -24,7 +24,8 @@
 #include "dependencies/xAnimation/source/adapters/xanimation_ragdoll_runtime.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_balancer.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_gait.h"
-#include "dependencies/xAnimation/source/adapters/xanimation_pose_student.h"
+#include "dependencies/xAnimation/source/adapters/xanimation_clip_tracker.h"
+#include <functional>
 #include <memory>
 #include <algorithm>
 #include <memory>
@@ -128,6 +129,33 @@ namespace xlioncore::physics
             const auto& Act = m_pPose->DrivenJoints();
             for (std::size_t i = 0; i < Act.size(); ++i)
             { const auto& T = m_PoseTargets[i]; b3SphericalJoint_SetDriveTarget(m_Runtime.m_Box.m_Joints[Act[i]], b3Quat{ { T.m_X, T.m_Y, T.m_Z }, T.m_W }, b3Vec3{ 0, 0, 0 }); }
+        }
+
+        // Clip-track mode (RagdollClipTrack): a learned clip tracker (xanimation::clip_tracker) owns the drives - before every physics step it
+        // sees the body and the Animation sampled ahead (m_TrackRef: seconds after the last RagdollClipTrack call -> world bone frames)
+        std::unique_ptr<xanimation::clip_tracker> m_pClip;
+        std::function<bool(float, std::vector<xanimation::rigid>&)> m_ClipRef;
+        float                       m_ClipAhead = 0;                // seconds of physics stepped since the last RagdollClipTrack call
+        std::vector<xmath::fvec3>   m_ClipW;
+        std::vector<xanimation::rigid> m_ClipBones;
+        void StepClipTrack(float Dt) noexcept
+        {
+            if (!m_pClip || Dt <= 0 || !m_ClipRef) return;
+            if (std::fabs(Dt * 60.0f - 1.0f) > 1e-3f) { std::printf("[ClipTrack] off: fixed step %.4f s, the bundle needs 1/60\n", Dt); std::fflush(stdout); m_pClip.reset(); m_PoseDir.clear(); return; }
+            m_pClip->Step(m_Runtime.m_Cur, Dt, [&](int k, std::vector<xanimation::rigid>& F)
+            {
+                m_ClipRef(m_ClipAhead + float(k) * Dt, m_ClipBones);
+                for (std::size_t b = 0; b < F.size(); ++b) { const auto& B = m_Graph.m_Bodies[b]; if (std::size_t(B.m_Bone) < m_ClipBones.size()) F[b] = xanimation::BodyFromBone(m_ClipBones[std::size_t(B.m_Bone)], B); }
+            }, m_PoseTargets, m_ClipW);
+            const auto& Act = m_pClip->DrivenJoints();
+            for (std::size_t i = 0; i < Act.size(); ++i)
+            { const auto& T = m_PoseTargets[i]; const auto& W = m_ClipW[i]; b3SphericalJoint_SetDriveTarget(m_Runtime.m_Box.m_Joints[Act[i]], b3Quat{ { T.m_X, T.m_Y, T.m_Z }, T.m_W }, b3Vec3{ W.m_X, W.m_Y, W.m_Z }); }
+            static const bool bTrace = xanimation::Env("XLION_CLIP_TRACE") != nullptr; static int nTr = 0;
+            static const int Stride = bTrace ? std::max(1, std::atoi(xanimation::Env("XLION_CLIP_TRACE"))) : 4; if (bTrace && nTr < 10 * Stride && (nTr++ % Stride) == 0)     // (diagnosis: the root now, the reference 1 and 30 steps ahead, the first targets)
+            {   std::vector<xanimation::rigid> R1, R30; m_ClipRef(m_ClipAhead + Dt, R1); m_ClipRef(m_ClipAhead + 30 * Dt, R30); const auto& B0 = m_Graph.m_Bodies[0];
+                const auto a = m_Runtime.m_Cur[0].m_P, b = xanimation::BodyFromBone(R1[std::size_t(B0.m_Bone)], B0).m_P, c = xanimation::BodyFromBone(R30[std::size_t(B0.m_Bone)], B0).m_P;
+                std::printf("[ClipTrace] step %d ahead %.3f root %.3f %.3f %.3f ref1 %.3f %.3f %.3f ref30 %.3f %.3f %.3f\n", nTr, m_ClipAhead, a.m_X, a.m_Y, a.m_Z, b.m_X, b.m_Y, b.m_Z, c.m_X, c.m_Y, c.m_Z); std::fflush(stdout); }
+            m_ClipAhead += Dt;
         }
 
         ragdoll() = default;
@@ -272,7 +300,7 @@ namespace xlioncore::physics
                     b3Body_ApplyForceToCenter(Bd, b3Vec3{ F.m_X, F.m_Y, F.m_Z }, true); b3Body_ApplyTorque(Bd, b3Vec3{ Tq.m_X, Tq.m_Y, Tq.m_Z }, true);
                     R.m_AssistSum += F.Length() / (M * 9.81f); ++R.m_AssistN;
                 }
-                if (R.m_pPose && Dt > 0) { R.StepPoseGoal(Dt); continue; }     // (pose-goal mode: the student's targets before each step)
+                if ((R.m_pPose || R.m_pClip) && Dt > 0) { R.StepPoseGoal(Dt); R.StepClipTrack(Dt); continue; }     // (pose-goal mode: the student's targets before each step)
                 if (R.m_bWalk && R.m_Gait.Ready() && !R.m_bTrackSupported && Dt > 0)
                 {   // (gait mode: its targets, strengths and torques before each step)
                     R.m_Gait.Before(R.m_Runtime.m_Box, R.m_Graph, R.m_Runtime.m_Cur, std::isnan(R.m_WalkHeading) ? R.m_Gait.Heading() : R.m_WalkHeading, R.m_WalkVel, Dt, R.m_TrackGain);

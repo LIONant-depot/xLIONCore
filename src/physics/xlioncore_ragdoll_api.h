@@ -9,7 +9,7 @@
 // The world takes max(4, SubSteps of the active ragdolls) sub-steps while any ragdoll is active (16 hold the joints at a fall's impact).
 #include "xlioncore_physics_api.h"
 #include "dependencies/xAnimation/source/physical/xanimation_body_model.h"
-#include "dependencies/xAnimation/source/adapters/xanimation_pose_student.h"
+#include "dependencies/xAnimation/source/adapters/xanimation_clip_tracker.h"
 #include <functional>
 #include <span>
 #include <string>
@@ -95,6 +95,14 @@ namespace xlioncore::physics
     // producer): every Every seconds a new intention = the animated pose (BoneCur: world rigid bone frames) on every driven joint, due in Every s;
     // call it every frame before TrackRagdoll.
     XLIONCORE_API bool  RagdollPoseFollow( ragdoll& Ragdoll, const char* pKey, const pose_reader* pRead, std::span<const xanimation::rigid> BoneCur, float Every, std::string* pWhy ) noexcept;
+    // Clip-track mode: a learned CLIP TRACKER (xanimation::clip_tracker, a Locomotion Controller of that kind) follows the Animation - before
+    // every physics step it sees the body and the Animation ahead of it (Ref: seconds after this call -> world bone frames, every bone) and
+    // drives the joints (the bundle's gains, the same settings as pose-goal mode; the floor under her soles when it starts). Call it every
+    // frame before TrackRagdoll with a reference sampled from the Animation's clock now; another key (or RagdollPoseGoal) switches.
+    // Off: RagdollPoseGoalOff.
+    using clip_reference = std::function<bool(float SecondsAhead, std::vector<xanimation::rigid>& BoneWorld)>;
+    XLIONCORE_API float RagdollClipTrackStepped( const ragdoll& Ragdoll ) noexcept;     // seconds of physics the tracker stepped since the last RagdollClipTrack (its clock: R135)
+    XLIONCORE_API bool  RagdollClipTrack( ragdoll& Ragdoll, const char* pKey, const pose_reader* pRead, clip_reference Ref, float FloorY, std::string* pWhy ) noexcept;     // FloorY: the ground (NaN: under her soles now)
     XLIONCORE_API void  RagdollPoseGoalOff( ragdoll& Ragdoll ) noexcept;
     XLIONCORE_API float RagdollPoseGoalError( const ragdoll& Ragdoll ) noexcept;      // the specified joints' RMS error now (rad); -1: not in pose-goal mode
 

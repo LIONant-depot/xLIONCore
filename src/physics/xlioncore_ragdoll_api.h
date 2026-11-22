@@ -9,6 +9,7 @@
 // The world takes max(4, SubSteps of the active ragdolls) sub-steps while any ragdoll is active (16 hold the joints at a fall's impact).
 #include "xlioncore_physics_api.h"
 #include "dependencies/xAnimation/source/physical/xanimation_body_model.h"
+#include "dependencies/xAnimation/source/adapters/xanimation_pose_student.h"
 #include <span>
 #include <string>
 #include <utility>
@@ -68,6 +69,17 @@ namespace xlioncore::physics
     XLIONCORE_API void RagdollWalk( ragdoll& Ragdoll, float Heading, const xmath::fvec3& Velocity ) noexcept;
     XLIONCORE_API int  RagdollWalkSteps( const ragdoll& Ragdoll ) noexcept;
     XLIONCORE_API bool RagdollWalkHeading( const ragdoll& Ragdoll, float& Heading ) noexcept;     // the heading it walks on (radians); false: not walking
+
+    // Pose-goal mode (Locomotion Editor slice 1b): a learned POSE STUDENT (xanimation::pose_student, the bundle folder BundleDir) steers the
+    // ragdoll toward Intention every physics step - the same code and targets as the bench it was proven on. The bundle's contract is checked
+    // first and a mismatch REFUSED with the reason (pWhy, and the log): the body must be the one it was trained on (bind sizes), the bundle must
+    // carry its drive gains, the fixed step must be 1/60. On: the driven joints get the bundle's gains, passive springs and friction go off
+    // (the bench's joint settings; limits stay), 16 sub-steps, the root is dynamic; TrackRagdoll then leaves the drives alone. A new call with
+    // the same bundle starts a new intention from the body's actual state. FloorY: the ground under her. bDirectPD: the reference follower
+    // (the goal where specified, the stance where delegated) instead of the student. Off: RagdollPoseGoalOff (tracking takes the drives back).
+    XLIONCORE_API bool  RagdollPoseGoal( ragdoll& Ragdoll, const char* pBundleDir, const xanimation::pose_intention& Intention, float FloorY, bool bDirectPD, std::string* pWhy ) noexcept;
+    XLIONCORE_API void  RagdollPoseGoalOff( ragdoll& Ragdoll ) noexcept;
+    XLIONCORE_API float RagdollPoseGoalError( const ragdoll& Ragdoll ) noexcept;      // the specified joints' RMS error now (rad); -1: not in pose-goal mode
 
     // R3b' (contract 2.2): an interaction event on a ragdoll - Impulse (N s) at the world Point, on the body nearest it, applied right
     // before the next physics step and only once per EventId in this game world (the ledger: the same event sent again is dropped and logged)

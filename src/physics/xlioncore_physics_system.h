@@ -24,6 +24,8 @@
 #include "dependencies/xAnimation/source/adapters/xanimation_ragdoll_runtime.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_balancer.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_gait.h"
+#include "dependencies/xAnimation/source/adapters/xanimation_pose_student.h"
+#include <memory>
 #include <algorithm>
 #include <memory>
 #include <chrono>
@@ -106,6 +108,24 @@ namespace xlioncore::physics
         float                       m_WalkHeading = 0;
         xmath::fvec3                m_WalkVel{ 0, 0, 0 };
         int                         m_WalkSteps = 0;
+        // Pose-goal mode (RagdollPoseGoal, Locomotion Editor slice 1b): a learned pose student (xanimation::pose_student) owns the drives -
+        // its accepted targets before every physics step (ApplySupport); TrackRagdoll leaves the drives alone while it is on
+        std::unique_ptr<xanimation::pose_student> m_pPose;
+        std::string                 m_PoseDir;
+        bool                        m_bPosePD = false;              // the direct pose PD reference follower instead of the student
+        std::vector<xmath::fquat>   m_PoseTargets;                  // the last accepted targets (one per driven joint)
+
+        // pose-goal mode, right before a physics step (the game world's ApplySupport and the editor's StepRagdollWorld: one path); its clock
+        // and velocities assume the 60 Hz fixed step the bundle was trained on - another step turns it off, said in the log
+        void StepPoseGoal(float Dt) noexcept
+        {
+            if (!m_pPose || Dt <= 0) return;
+            if (std::fabs(Dt * 60.0f - 1.0f) > 1e-3f) { std::printf("[PoseGoal] off: fixed step %.4f s, the bundle needs 1/60\n", Dt); std::fflush(stdout); m_pPose.reset(); m_PoseDir.clear(); return; }
+            m_pPose->Step(m_Runtime.m_Cur, Dt, m_PoseTargets, m_bPosePD);
+            const auto& Act = m_pPose->DrivenJoints();
+            for (std::size_t i = 0; i < Act.size(); ++i)
+            { const auto& T = m_PoseTargets[i]; b3SphericalJoint_SetDriveTarget(m_Runtime.m_Box.m_Joints[Act[i]], b3Quat{ { T.m_X, T.m_Y, T.m_Z }, T.m_W }, b3Vec3{ 0, 0, 0 }); }
+        }
 
         ragdoll() = default;
         ragdoll(const ragdoll&) = delete;
@@ -236,6 +256,7 @@ namespace xlioncore::physics
                 auto& R = *p;
                 if (R.m_bTrackSupported && !R.m_TrackTarget.empty() && !R.m_Runtime.m_Box.m_Bodies.empty() && Dt > 0)
                     b3Body_SetTargetTransform(R.m_Runtime.m_Box.m_Bodies[0], b3MakeWorldTransform(xanimation::ToB3(R.m_TrackTarget[0])), Dt, true);
+                if (R.m_pPose && Dt > 0) { R.StepPoseGoal(Dt); continue; }     // (pose-goal mode: the student's targets before each step)
                 if (R.m_bWalk && R.m_Gait.Ready() && !R.m_bTrackSupported && Dt > 0)
                 {   // (gait mode: its targets, strengths and torques before each step)
                     R.m_Gait.Before(R.m_Runtime.m_Box, R.m_Graph, R.m_Runtime.m_Cur, std::isnan(R.m_WalkHeading) ? R.m_Gait.Heading() : R.m_WalkHeading, R.m_WalkVel, Dt, R.m_TrackGain);

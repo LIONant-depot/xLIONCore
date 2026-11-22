@@ -329,6 +329,7 @@ namespace xlioncore::physics
     {
         const auto& G = R.m_Graph; auto& Box = R.m_Runtime.m_Box;
         if (Box.m_Bodies.empty() || G.m_Bodies.size() != Box.m_Bodies.size() || Dt <= 0) return -1;
+        if (R.m_pPose) return -1;     // (pose-goal mode owns the drives and the root: RagdollPoseGoalOff gives them back)
         std::vector<xanimation::rigid> Cur(G.m_Bodies.size()), Prev(G.m_Bodies.size());
         for (std::size_t i = 0; i < G.m_Bodies.size(); ++i)
         {
@@ -435,6 +436,42 @@ namespace xlioncore::physics
     int  RagdollWalkSteps( const ragdoll& R ) noexcept { return R.m_bWalk && R.m_Gait.Ready() ? R.m_WalkSteps : -1; }
     bool RagdollWalkHeading( const ragdoll& R, float& Heading ) noexcept { if (!(R.m_bWalk && R.m_Gait.Ready())) return false; Heading = R.m_Gait.Heading(); return true; }
 
+    bool RagdollPoseGoal( ragdoll& R, const char* pDir, const xanimation::pose_intention& I, float FloorY, bool bDirectPD, std::string* pWhy ) noexcept
+    {
+        auto Refuse = [&](const std::string& Why) { if (pWhy) *pWhy = Why; std::printf("[PoseGoal] refused: %s\n", Why.c_str()); std::fflush(stdout); return false; };
+        auto& Box = R.m_Runtime.m_Box;
+        if (!pDir || Box.m_Bodies.empty() || Box.m_Joints.size() != R.m_Graph.m_Joints.size()) return Refuse("no active ragdoll or bundle");
+        if (!R.m_pPose || R.m_PoseDir != pDir)
+        {
+            auto p = std::make_unique<xanimation::pose_student>(); std::string Err;
+            // (the feet and sole spheres are found from the frames now: call it while she stands)
+            if (!p->Load(pDir, Err) || !p->Bind(R.m_Graph, R.m_Runtime.m_Cur, Err)) return Refuse(Err);
+            std::array<float, 7> g{}; if (!p->Gains(0, g)) return Refuse("the bundle has no gains.txt (the drives it was trained with)");
+            for (std::size_t i = 0; i < p->DrivenJoints().size(); ++i)
+            {
+                p->Gains(i, g); const auto J = Box.m_Joints[p->DrivenJoints()[i]];
+                b3SphericalJoint_SetDriveGains(J, b3Vec3{ g[0], g[1], g[2] }, b3Vec3{ g[3], g[4], g[5] }, g[6]); b3SphericalJoint_EnableDrive(J, true);
+            }
+            for (std::size_t j = 0; j < Box.m_Joints.size(); ++j)     // (the bench's joint settings: passive springs and friction off, limits on)
+            {
+                const auto J = Box.m_Joints[j];
+                if (b3Joint_GetType(J) == b3_sphericalJoint) { b3SphericalJoint_EnableSpring(J, false); b3SphericalJoint_EnableMotor(J, false); }
+                else if (b3Joint_GetType(J) == b3_revoluteJoint) { b3RevoluteJoint_EnableSpring(J, false); b3RevoluteJoint_EnableMotor(J, false); }
+            }
+            if (b3Body_GetType(Box.m_Bodies[0]) != b3_dynamicBody) b3Body_SetType(Box.m_Bodies[0], b3_dynamicBody);
+            R.m_SubSteps = std::max(R.m_SubSteps, 16);
+            p->SetPrevious(R.m_Runtime.m_Cur);
+            R.m_pPose = std::move(p); R.m_PoseDir = pDir;
+            std::printf("[PoseGoal] on: %s, %zu driven joints\n", pDir, R.m_pPose->DrivenJoints().size()); std::fflush(stdout);
+        }
+        if (I.m_Mask.size() != R.m_pPose->DrivenJoints().size() || I.m_Goal.size() != I.m_Mask.size())
+            return Refuse("the intention has " + std::to_string(I.m_Mask.size()) + " joints, the body drives " + std::to_string(R.m_pPose->DrivenJoints().size()));
+        R.m_pPose->SetFloor(FloorY); R.m_bPosePD = bDirectPD; R.m_pPose->Begin(I);
+        return true;
+    }
+    void  RagdollPoseGoalOff( ragdoll& R ) noexcept { R.m_pPose.reset(); R.m_PoseDir.clear(); }
+    float RagdollPoseGoalError( const ragdoll& R ) noexcept { return R.m_pPose ? R.m_pPose->SpecifiedError(R.m_Runtime.m_Cur) : -1.0f; }
+
     void MakeRagdollHitShapes( ragdoll& R, std::uint64_t Entity ) noexcept
     {
         for (auto B : R.m_Runtime.m_Box.m_Bodies)
@@ -527,6 +564,7 @@ namespace xlioncore::physics
     {
         int n = 4;      // the game world's rule (system::UpdateSubSteps): max(4, the active ragdolls' sub-steps)
         for (const auto& p : World.m_Ragdolls) n = std::max(n, p->m_SubSteps);
+        for (auto& p : World.m_Ragdolls) p->StepPoseGoal(Dt);     // (pose-goal mode: as the game world's ApplySupport)
         b3World_Step(World.m_World, Dt, n);
         for (auto& p : World.m_Ragdolls) xanimation::CaptureRagdoll(p->m_Runtime);
     }

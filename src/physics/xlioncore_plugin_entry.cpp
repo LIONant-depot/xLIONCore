@@ -542,7 +542,7 @@ namespace xlioncore::physics
             if (!TakeDrives(R, *p)) return Refuse("the bundle has no gains.txt (the drives it was trained with)");
             if (std::isnan(FloorY) && (FloorY = FloorUnder(R)) > 1e8f) return Refuse("no sole spheres to find the floor from: pass FloorY");
             p->SetFloor(FloorY); p->SetPrevious(R.m_Runtime.m_Cur);
-            R.m_pClip = std::move(p); R.m_PoseDir = pKey;
+            R.m_pClip = std::move(p); R.m_PoseDir = pKey; R.m_nClipTrace = 0;
             std::printf("[ClipTrack] on: %s, %zu driven joints, floor %.4f\n", pKey, R.m_pClip->DrivenJoints().size(), FloorY); std::fflush(stdout);
         }
         const bool bStart = !R.m_ClipRef; R.m_ClipRef = std::move(Ref); R.m_ClipAhead = 0;

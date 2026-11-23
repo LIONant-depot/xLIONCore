@@ -12,22 +12,36 @@ FetchAndPopulate("https://github.com/LIONant-depot/xprofile.git" "main")      # 
 include(FetchContent)
 set(BOX3D_SAMPLES OFF CACHE BOOL "" FORCE)
 set(BOX3D_UNIT_TESTS OFF CACHE BOOL "" FORCE)
-# Pinned: our fork xbox3d (decisions R55/R56) at f36d061 + our elliptical swing limit (R54). (The pin started 2026-10-28: upstream main
-# moved under a configured tree and a fresh configure fetched new joints the tree's project did not list: LNK2019.)
-set(XLION_BOX3D_TAG 226ff7db8102ed1217338366a610cdfa10cc4336)
+# Pinned: our fork xbox3d (decisions R55/R56/R118): f36d061 + our elliptical swing limit (R54) + the spherical joint drive (af44a26,
+# f19f48a: b3SphericalJoint_SetDriveTarget, used by the clip tracker). (The pin started 2026-10-28: upstream main moved under a configured
+# tree and a fresh configure fetched new joints the tree's project did not list: LNK2019. 2026-11-23: the pin sat at 226ff7d after the drive
+# landed, so a fresh clone did not build.)
+set(XLION_BOX3D_TAG f19f48aeb6fa233b5cf662e5fe8bb808a26cc8ab)
 set(XLION_BOX3D_DIR "${CMAKE_SOURCE_DIR}/dependencies/box3d")
+
 # An existing clone is used as it is: FetchContent never runs git on it. A changed GIT_REPOSITORY or GIT_TAG makes FetchContent re-clone,
 # and its clone step deletes SOURCE_DIR first - the clone every tree shares, with any local commit in it (2026-11-16: the fork URL change
-# wiped dependencies/box3d and an unpushed commit). A clone at another commit is reported, never replaced.
+# wiped dependencies/box3d and an unpushed commit). So a clone is never replaced: a clone OLDER than its pin (HEAD does not contain it) stops
+# the configure with the fix; a clone newer than the pin is fine; any other difference is a warning. Use it for every pinned clone.
+function(xlion_check_pinned_clone NAME DIR PIN)
+  find_package(Git QUIET)
+  if(NOT GIT_FOUND)
+    return()
+  endif()
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${DIR}" rev-parse HEAD OUTPUT_VARIABLE HEAD OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(HEAD STREQUAL PIN)
+    return()
+  endif()
+  execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${DIR}" merge-base --is-ancestor ${PIN} HEAD RESULT_VARIABLE NOT_CONTAINED OUTPUT_QUIET ERROR_QUIET)
+  if(NOT_CONTAINED)
+    message(FATAL_ERROR "dependencies/${NAME} is at ${HEAD}, which does not contain its pin ${PIN} (older, or the pin is not fetched): "
+                        "update it - git -C dependencies/${NAME} fetch origin && git -C dependencies/${NAME} merge --ff-only ${PIN}")
+  endif()
+  message(WARNING "dependencies/${NAME} is at ${HEAD}, newer than its pin ${PIN}: fine; the pin moves when that commit is needed")
+endfunction()
 if(EXISTS "${XLION_BOX3D_DIR}/.git" AND NOT FETCHCONTENT_SOURCE_DIR_BOX3D)
   set(FETCHCONTENT_SOURCE_DIR_BOX3D "${XLION_BOX3D_DIR}")
-  find_package(Git QUIET)
-  if(GIT_FOUND)
-    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${XLION_BOX3D_DIR}" rev-parse HEAD OUTPUT_VARIABLE XLION_BOX3D_HEAD OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    if(NOT XLION_BOX3D_HEAD STREQUAL XLION_BOX3D_TAG)
-      message(WARNING "dependencies/box3d is at ${XLION_BOX3D_HEAD}, the pin is ${XLION_BOX3D_TAG}: check it out (git -C dependencies/box3d checkout ${XLION_BOX3D_TAG})")
-    endif()
-  endif()
+  xlion_check_pinned_clone(box3d "${XLION_BOX3D_DIR}" ${XLION_BOX3D_TAG})
 endif()
 FetchContent_Declare(box3d
   GIT_REPOSITORY https://github.com/nickreal03/xbox3d.git

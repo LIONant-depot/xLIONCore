@@ -542,7 +542,7 @@ namespace xlioncore::physics
             if (!TakeDrives(R, *p)) return Refuse("the bundle has no gains.txt (the drives it was trained with)");
             if (std::isnan(FloorY) && (FloorY = FloorUnder(R)) > 1e8f) return Refuse("no sole spheres to find the floor from: pass FloorY");
             p->SetFloor(FloorY); p->SetPrevious(R.m_Runtime.m_Cur);
-            R.m_pClip = std::move(p); R.m_PoseDir = pKey; R.m_nClipTrace = 0;
+            R.m_pClip = std::move(p); R.m_PoseDir = pKey; R.m_nClipTrace = 0; R.m_ClipFloorY = FloorY;
             std::printf("[ClipTrack] on: %s, %zu driven joints, floor %.4f\n", pKey, R.m_pClip->DrivenJoints().size(), FloorY); std::fflush(stdout);
         }
         const bool bStart = !R.m_ClipRef; R.m_ClipRef = std::move(Ref); R.m_ClipAhead = 0;
@@ -550,6 +550,7 @@ namespace xlioncore::physics
         {   // the start state's velocities, as the bench and the trainer (reference-state init): each body moves as the reference does over the
             // next step (linear at the body origin carried to its centre of mass, angular from the rotation change); the pose stays hers
             std::vector<xanimation::rigid> B1, B2; const float h = 1.0f / 60.0f; R.m_ClipRef(h, B1); R.m_ClipRef(2 * h, B2);
+            float Vb = 0; for (const auto Bb : Box.m_Bodies) { const auto v = b3Body_GetLinearVelocity(Bb); Vb = std::max(Vb, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z)); }     // (P3: the fastest body before the start velocities are set)
             for (std::size_t b = 0; b < R.m_Graph.m_Bodies.size() && b < Box.m_Bodies.size(); ++b)
             {
                 const auto& Bd = R.m_Graph.m_Bodies[b]; if (std::size_t(Bd.m_Bone) >= B1.size() || std::size_t(Bd.m_Bone) >= B2.size()) continue;
@@ -560,6 +561,12 @@ namespace xlioncore::physics
                 const xmath::fvec3 r(C.x - P.x, C.y - P.y, C.z - P.z);
                 b3Body_SetLinearVelocity(Bb, b3Vec3{ v.m_X + w.m_Y * r.m_Z - w.m_Z * r.m_Y, v.m_Y + w.m_Z * r.m_X - w.m_X * r.m_Z, v.m_Z + w.m_X * r.m_Y - w.m_Y * r.m_X });
                 b3Body_SetAngularVelocity(Bb, b3Vec3{ w.m_X, w.m_Y, w.m_Z });
+            }
+            if (xanimation::Env("XLION_CLIP_TRACE"))
+            {   // (P3: the hand-off - the fastest body before and after the start velocities, and whether the two reference samples coincided)
+                float Va = 0; for (const auto Bb : Box.m_Bodies) { const auto v = b3Body_GetLinearVelocity(Bb); Va = std::max(Va, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z)); }
+                float Dm = 0; for (std::size_t k = 0; k < B1.size() && k < B2.size(); ++k) Dm = std::max(Dm, (B2[k].m_P - B1[k].m_P).Length());
+                std::printf("[ClipTrace] start: fastest body %.2f m/s before, %.2f m/s after the start velocities; reference samples 1/60 apart differ by %.4f m at most%s\n", Vb, Va, Dm, Dm < 1e-6f ? " (THE SAME FRAME: zero start velocities)" : ""); std::fflush(stdout);
             }
         }
         return true;

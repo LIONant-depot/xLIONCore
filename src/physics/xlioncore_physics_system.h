@@ -136,6 +136,7 @@ namespace xlioncore::physics
         std::unique_ptr<xanimation::clip_tracker> m_pClip;
         std::function<bool(float, std::vector<xanimation::rigid>&)> m_ClipRef;
         float                       m_ClipAhead = 0;                // seconds of physics stepped since the last RagdollClipTrack call
+        float                       m_ClipFloorY = 0;               // (the ground the tracker was given)
         int                         m_nClipTrace = 0;               // (XLION_CLIP_TRACE: steps traced since the tracker started)
         std::vector<xmath::fvec3>   m_ClipW;
         std::vector<xanimation::rigid> m_ClipBones;
@@ -152,10 +153,15 @@ namespace xlioncore::physics
             for (std::size_t i = 0; i < Act.size(); ++i)
             { const auto& T = m_PoseTargets[i]; const auto& W = m_ClipW[i]; b3SphericalJoint_SetDriveTarget(m_Runtime.m_Box.m_Joints[Act[i]], b3Quat{ { T.m_X, T.m_Y, T.m_Z }, T.m_W }, b3Vec3{ W.m_X, W.m_Y, W.m_Z }); }
             static const bool bTrace = xanimation::Env("XLION_CLIP_TRACE") != nullptr; int& nTr = m_nClipTrace;     // (per tracker start: a re-activation after a get-up is traced too)
-            static const int Stride = bTrace ? std::max(1, std::atoi(xanimation::Env("XLION_CLIP_TRACE"))) : 4; if (bTrace && nTr < 10 * Stride && (nTr++ % Stride) == 0)     // (diagnosis: the root now, the reference 1 and 30 steps ahead, the first targets)
-            {   std::vector<xanimation::rigid> R1, R30; m_ClipRef(m_ClipAhead + Dt, R1); m_ClipRef(m_ClipAhead + 30 * Dt, R30); const auto& B0 = m_Graph.m_Bodies[0];
-                const auto a = m_Runtime.m_Cur[0].m_P, b = xanimation::BodyFromBone(R1[std::size_t(B0.m_Bone)], B0).m_P, c = xanimation::BodyFromBone(R30[std::size_t(B0.m_Bone)], B0).m_P;
-                std::printf("[ClipTrace] step %d ahead %.3f root %.3f %.3f %.3f ref1 %.3f %.3f %.3f ref30 %.3f %.3f %.3f\n", nTr, m_ClipAhead, a.m_X, a.m_Y, a.m_Z, b.m_X, b.m_Y, b.m_Z, c.m_X, c.m_Y, c.m_Z); std::fflush(stdout); }
+            static const int Stride = bTrace ? std::max(1, std::atoi(xanimation::Env("XLION_CLIP_TRACE"))) : 4;
+            static const int nTicks = [] { const char* e = xanimation::Env("XLION_CLIP_TRACE_N"); return e && *e ? std::atoi(e) : 0; }();     // (Fable P3: the first N ticks of every activation, e.g. 120 with XLION_CLIP_TRACE=1)
+            if (bTrace && nTr < (nTicks > 0 ? nTicks : 10 * Stride) && (nTr++ % Stride) == 0)     // (diagnosis: the root now, the reference 1 and 30 steps ahead; the hips' speed, the reference's, the fastest body, the lowest body over the floor)
+            {   std::vector<xanimation::rigid> R0, R1, R30; m_ClipRef(m_ClipAhead, R0); m_ClipRef(m_ClipAhead + Dt, R1); m_ClipRef(m_ClipAhead + 30 * Dt, R30); const auto& B0 = m_Graph.m_Bodies[0];
+                const auto a = m_Runtime.m_Cur[0].m_P, b = xanimation::BodyFromBone(R1[std::size_t(B0.m_Bone)], B0).m_P, c = xanimation::BodyFromBone(R30[std::size_t(B0.m_Bone)], B0).m_P, b0 = xanimation::BodyFromBone(R0[std::size_t(B0.m_Bone)], B0).m_P;
+                float Vmax = 0, Low = 1e9f; for (std::size_t i = 0; i < m_Runtime.m_Box.m_Bodies.size(); ++i) { const auto v = b3Body_GetLinearVelocity(m_Runtime.m_Box.m_Bodies[i]); Vmax = std::max(Vmax, std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z)); Low = std::min(Low, m_Runtime.m_Cur[i].m_P.m_Y); }
+                const auto vh = b3Body_GetLinearVelocity(m_Runtime.m_Box.m_Bodies[0]);
+                std::printf("[ClipTrace] step %d ahead %.3f root %.3f %.3f %.3f ref1 %.3f %.3f %.3f ref30 %.3f %.3f %.3f; hips %.2f m/s (horizontal), reference %.2f m/s, fastest body %.2f m/s, lowest body %.3f m over the floor\n", nTr, m_ClipAhead, a.m_X, a.m_Y, a.m_Z, b.m_X, b.m_Y, b.m_Z, c.m_X, c.m_Y, c.m_Z
+                    , std::hypot(vh.x, vh.z), std::hypot(b.m_X - b0.m_X, b.m_Z - b0.m_Z) / Dt, Vmax, Low - m_ClipFloorY); std::fflush(stdout); }
             m_ClipAhead += Dt;
         }
 

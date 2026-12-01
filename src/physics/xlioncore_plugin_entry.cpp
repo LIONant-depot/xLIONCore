@@ -103,6 +103,31 @@ namespace xlioncore::physics
         return Out;
     }
 
+    ray_hit CastGroundClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation ) noexcept
+    {
+        ray_hit Out;
+        auto* pGame   = game::From(GameMgr);
+        auto* pSystem = pGame ? pGame->m_pPhysics : nullptr;
+        if (!pSystem) return Out;
+        struct ctx { b3ShapeId m_Shape = b3_nullShapeId; b3Pos m_P{}; b3Vec3 m_N{}; float m_F = 2; } C;
+        b3World_CastRay(pSystem->m_Backend.World(), b3Pos{ Origin.m_X, Origin.m_Y, Origin.m_Z }, b3Vec3{ Translation.m_X, Translation.m_Y, Translation.m_Z }, b3DefaultQueryFilter()
+            , [](b3ShapeId S, b3Pos P, b3Vec3 N, float F, uint64_t, int, int, void* p) -> float
+              {
+                  if (b3Shape_IsSensor(S)) return -1.0f;
+                  const auto B = b3Shape_GetBody(S);
+                  if (b3Body_GetUserData(B) == nullptr) return -1.0f;     // (a ragdoll's body - its held pelvis is kinematic: every body without an entity)
+                  auto& c = *static_cast<ctx*>(p); if (F < c.m_F) { c.m_Shape = S; c.m_P = P; c.m_N = N; c.m_F = F; }
+                  return F;
+              }, &C);
+        if (C.m_F > 1) return Out;
+        Out.m_bHit = true;
+        Out.m_Point = xmath::fvec3(float(C.m_P.x), float(C.m_P.y), float(C.m_P.z));
+        Out.m_Normal = xmath::fvec3(C.m_N.x, C.m_N.y, C.m_N.z);
+        Out.m_Fraction = C.m_F;
+        Out.m_Entity = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(b3Body_GetUserData(b3Shape_GetBody(C.m_Shape))));
+        return Out;
+    }
+
     void HandRelease( xecs::game_mgr::instance& GameMgr ) noexcept
     {
         auto* pGame = game::From(GameMgr); auto* pS = pGame ? pGame->m_pPhysics : nullptr; if (!pS) return;
@@ -142,6 +167,19 @@ namespace xlioncore::physics
         b3Joint_SetLocalFrameA(pS->m_HandJoint, { { Target.m_X, Target.m_Y, Target.m_Z }, { { 0, 0, 0 }, 1 } });
         b3MotorJoint_SetLinearHertz(pS->m_HandJoint, Hertz);
         b3Body_SetAwake(pS->m_HandBody, true);
+    }
+
+    ray_hit CastGroundSphere( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, float Radius, const xmath::fvec3& Translation ) noexcept
+    {
+        ray_hit Out;
+        auto* pGame   = game::From(GameMgr);
+        auto* pSystem = pGame ? pGame->m_pPhysics : nullptr;
+        if (!pSystem) return Out;
+        const auto H = physics::CastShapeClosest(pSystem->m_Backend.World(), Origin, query_shape::Sphere(Radius), Translation, b3DefaultQueryFilter()
+            , [](b3ShapeId S) { return b3Body_GetUserData(b3Shape_GetBody(S)) == nullptr; });     // (a ragdoll's bodies, its held kinematic pelvis too, are not ground)
+        if (!H.m_bHit) return Out;
+        Out = { true, H.m_Point, H.m_Normal, H.m_Fraction, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(b3Body_GetUserData(b3Shape_GetBody(H.m_Shape)))) };
+        return Out;
     }
 
     ray_hit CastShapeClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, const xmath::fvec3& Translation, std::uint64_t SkipEntity ) noexcept
@@ -346,7 +384,7 @@ namespace xlioncore::physics
         }
         // XLION_RAGDOLL_NO_SELF=1 (a narrowing experiment): the ragdoll's bodies stop colliding with each other (one negative group)
         static const bool s_bNoSelf = [] { char* p = nullptr; std::size_t n = 0; const bool b = _dupenv_s(&p, &n, "XLION_RAGDOLL_NO_SELF") == 0 && p && *p && *p != '0'; std::free(p); return b; }();
-        if (s_bNoSelf && R.m_nTrack == 0 && R.m_StepN == 0)
+        if ((s_bNoSelf || P.m_bNoSelf) && R.m_nTrack == 0 && R.m_StepN == 0)
             for (auto Id : Box.m_Bodies)
             {
                 b3ShapeId Sh[8]; const int n = b3Body_GetShapes(Id, Sh, 8);
@@ -390,7 +428,7 @@ namespace xlioncore::physics
         }
         else
         {
-            xanimation::SetTrackingTargets(Box, G, Cur, P.m_Gain, P.m_Damping, Prev, Dt, P.m_FeedForward, 9.81f, P.m_JointTone, P.m_MuscleCap);
+            xanimation::SetTrackingTargets(Box, G, Cur, P.m_Gain, P.m_Damping, Prev, Dt, P.m_FeedForward, 9.81f, P.m_JointTone, P.m_MuscleCap, P.m_SpringCap);
             R.m_BalAnim.clear();
         }
         // (these were inside the comment above since ba5b7b2 - never set: the replay, MeasureTracking and the per-step support read them)
@@ -685,6 +723,35 @@ namespace xlioncore::physics
         if (b3Body_IsValid(R.m_PullAnchor)) b3DestroyBody(R.m_PullAnchor);
         R.m_PullJoint = b3_nullJointId; R.m_PullAnchor = b3_nullBodyId; R.m_PullBody = -1;
         SetRagdollEffectors(R, {});
+    }
+
+    bool RagdollBodyColliderBox( const ragdoll& R, int iBody, xmath::fvec3& Min, xmath::fvec3& Max ) noexcept
+    {
+        const auto& B = R.m_Runtime.m_Box.m_Bodies;
+        if (iBody < 0 || iBody >= int(B.size()) || !b3Body_IsValid(B[std::size_t(iBody)])) return false;
+        b3ShapeId Sh[16]; const int n = b3Body_GetShapes(B[std::size_t(iBody)], Sh, 16); bool bAny = false;
+        for (int k = 0; k < n; ++k)
+        {
+            if (b3Shape_GetFilter(Sh[k]).maskBits == 0) continue;       // (mass only: touches nothing)
+            const b3AABB A = b3Shape_GetAABB(Sh[k]);
+            const xmath::fvec3 Lo(float(A.lowerBound.x), float(A.lowerBound.y), float(A.lowerBound.z)), Hi(float(A.upperBound.x), float(A.upperBound.y), float(A.upperBound.z));
+            if (!bAny) { Min = Lo; Max = Hi; bAny = true; }
+            else { Min = xmath::fvec3(std::min(Min.m_X, Lo.m_X), std::min(Min.m_Y, Lo.m_Y), std::min(Min.m_Z, Lo.m_Z)); Max = xmath::fvec3(std::max(Max.m_X, Hi.m_X), std::max(Max.m_Y, Hi.m_Y), std::max(Max.m_Z, Hi.m_Z)); }
+        }
+        return bAny;
+    }
+
+    void RagdollDriveLoad( const ragdoll& R, std::vector<float>& Load ) noexcept
+    {
+        const auto& Bx = R.m_Runtime.m_Box; Load.assign(Bx.m_Joints.size(), -1.0f);
+        for (std::size_t j = 0; j < Bx.m_Joints.size() && j < Bx.m_LastCap.size(); ++j)
+        {
+            if (Bx.m_LastCap[j] <= 0 || !b3Joint_IsValid(Bx.m_Joints[j])) continue;
+            float T = 0;
+            if (b3Joint_GetType(Bx.m_Joints[j]) == b3_sphericalJoint) { const auto v = b3SphericalJoint_GetDriveTorque(Bx.m_Joints[j]); T = std::sqrt(float(v.x * v.x + v.y * v.y + v.z * v.z)); }
+            else if (b3Joint_GetType(Bx.m_Joints[j]) == b3_revoluteJoint) T = std::abs(b3RevoluteJoint_GetMotorTorque(Bx.m_Joints[j]));
+            Load[j] = T / Bx.m_LastCap[j];
+        }
     }
 
     float RagdollMass( const ragdoll& R ) noexcept

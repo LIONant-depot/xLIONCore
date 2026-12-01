@@ -55,6 +55,11 @@ namespace xlioncore::physics
     // b3World_CastRayClosest, the default filter; sensors and back faces are skipped). No game physics or nothing hit: m_bHit false.
     // The feet's ground casts (K3) and any game query.
     XLIONCORE_API ray_hit CastRayClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation ) noexcept;
+    // R211: the same, for the ground under a character's feet - a ragdoll's own bodies (dynamic, no entity) are not ground (the feet's casts
+    // hit the character's own legs and the IK stood each foot on top of itself); sensors skipped
+    XLIONCORE_API ray_hit CastGroundClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation ) noexcept;
+    // ... and with a sphere of Radius (Tomas 2026-12-01 "ray casting or sphere casting": a ray under the ankle misses the step under the toes)
+    XLIONCORE_API ray_hit CastGroundSphere( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, float Radius, const xmath::fvec3& Translation ) noexcept;
 
     // The hand (the Play tools, Tomas 2026-11-19): HandGrab takes the DYNAMIC body the ray hits (false: none) at the hit point; HandPull pulls
     // that point toward Target with a spring of Hertz (its force capped at four times the weight of 60 kg or of the body, the larger: it

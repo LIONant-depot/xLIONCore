@@ -57,7 +57,9 @@ namespace xlioncore::physics
         float   m_FeedForward = 0.3f;   // the velocity motor's torque cap, in spring torques per radian (0: spring only)
         bool    m_bSupported  = true;
         std::span<const float> m_JointTone;     // KD4b: a stiffness factor per joint of the graph (empty: all 1)
-        float   m_MuscleCap   = 0.0f;   // R211: > 0, the joints pull as capped muscles (at most this x their gravity load): contacts win (SetTrackingTargets)
+        bool    m_bNoSelf     = false;  // R211: its bodies do not collide with each other (set at the first tracking call; XLION_RAGDOLL_NO_SELF=1 for every ragdoll)
+        float   m_MuscleCap   = 0.0f;
+        float   m_SpringCap   = 0.0f;   // R211: > 0, the springs' torque capped at this x their gravity load (Box3D's implicit spring, clamped): contacts win   // R211: > 0, the joints pull as capped muscles (at most this x their gravity load): contacts win (SetTrackingTargets)
         float   m_RootAssist  = 0.0f;   // a capped push of the root body toward the animated root (residual force control, Yuan & Kitani 2020): the cap in
                                         // units of the body's weight (0: off; 0.1: at most 10 % of M g, and its torque at most that force x 0.3 m). Not physical
                                         // (R114: no magic) - a measured dial: RagdollRootAssistUsed says how much it pushed
@@ -150,6 +152,10 @@ namespace xlioncore::physics
     struct ragdoll_effector { int m_Body = -1; xanimation::rigid m_Target; float m_Hertz = 8.0f, m_Damping = 1.0f, m_MaxForce = 0, m_MaxTorque = 0; };
     XLIONCORE_API void           SetRagdollEffectors( ragdoll& Ragdoll, std::span<const ragdoll_effector> Effectors ) noexcept;
     XLIONCORE_API float          RagdollMass( const ragdoll& Ragdoll ) noexcept;
+    // R211 meters: a body's touching shapes' world box (exact for spheres, capsules and boxes along the world axes: a wall or floor face's
+    // depth is Max - face), false when it has none; each joint's drive load (|torque| / its muscle cap; -1: the joint is an uncapped spring)
+    XLIONCORE_API bool           RagdollBodyColliderBox( const ragdoll& Ragdoll, int iBody, xmath::fvec3& Min, xmath::fvec3& Max ) noexcept;
+    XLIONCORE_API void           RagdollDriveLoad( const ragdoll& Ragdoll, std::vector<float>& Load ) noexcept;
 }
 
 #endif

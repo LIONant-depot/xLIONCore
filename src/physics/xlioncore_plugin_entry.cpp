@@ -390,7 +390,7 @@ namespace xlioncore::physics
         }
         else
         {
-            xanimation::SetTrackingTargets(Box, G, Cur, P.m_Gain, P.m_Damping, Prev, Dt, P.m_FeedForward, 9.81f, P.m_JointTone);
+            xanimation::SetTrackingTargets(Box, G, Cur, P.m_Gain, P.m_Damping, Prev, Dt, P.m_FeedForward, 9.81f, P.m_JointTone, P.m_MuscleCap);
             R.m_BalAnim.clear();
         }
         // (these were inside the comment above since ba5b7b2 - never set: the replay, MeasureTracking and the per-step support read them)
@@ -684,6 +684,41 @@ namespace xlioncore::physics
         if (b3Joint_IsValid(R.m_PullJoint)) b3DestroyJoint(R.m_PullJoint, true);
         if (b3Body_IsValid(R.m_PullAnchor)) b3DestroyBody(R.m_PullAnchor);
         R.m_PullJoint = b3_nullJointId; R.m_PullAnchor = b3_nullBodyId; R.m_PullBody = -1;
+        SetRagdollEffectors(R, {});
+    }
+
+    float RagdollMass( const ragdoll& R ) noexcept
+    {
+        float M = 0; for (auto I : R.m_Runtime.m_Box.m_Bodies) if (b3Body_IsValid(I)) M += b3Body_GetMass(I);
+        return M;
+    }
+
+    void SetRagdollEffectors( ragdoll& R, std::span<const ragdoll_effector> E ) noexcept
+    {
+        const auto& B = R.m_Runtime.m_Box.m_Bodies;
+        auto Free = [](ragdoll::effector_joint& J) { if (b3Joint_IsValid(J.m_Joint)) b3DestroyJoint(J.m_Joint, true); if (b3Body_IsValid(J.m_Anchor)) b3DestroyBody(J.m_Anchor); J = {}; };
+        for (std::size_t k = E.size(); k < R.m_Effectors.size(); ++k) Free(R.m_Effectors[k]);
+        R.m_Effectors.resize(E.size());
+        for (std::size_t k = 0; k < E.size(); ++k)
+        {
+            auto& J = R.m_Effectors[k]; const auto& e = E[k];
+            if (e.m_Body < 0 || e.m_Body >= int(B.size()) || !b3Body_IsValid(B[std::size_t(e.m_Body)])) { Free(J); continue; }
+            const auto Id = B[std::size_t(e.m_Body)];
+            const b3Transform Tf{ xanimation::ToB3(e.m_Target.m_P), xanimation::ToB3(e.m_Target.m_Q) };
+            if (J.m_Body != e.m_Body || !b3Joint_IsValid(J.m_Joint))
+            {
+                Free(J);
+                b3BodyDef AD = b3DefaultBodyDef(); J.m_Anchor = b3CreateBody(b3Body_GetWorld(Id), &AD);
+                b3MotorJointDef JD = b3DefaultMotorJointDef();
+                JD.base.bodyIdA = J.m_Anchor; JD.base.bodyIdB = Id; JD.base.localFrameA = Tf; JD.base.localFrameB = { { 0, 0, 0 }, { { 0, 0, 0 }, 1 } };
+                JD.maxVelocityForce = 0; JD.maxVelocityTorque = 0;
+                J.m_Joint = b3CreateMotorJoint(b3Body_GetWorld(Id), &JD); J.m_Body = e.m_Body;
+            }
+            b3Joint_SetLocalFrameA(J.m_Joint, Tf);
+            b3MotorJoint_SetLinearHertz(J.m_Joint, e.m_Hertz); b3MotorJoint_SetLinearDampingRatio(J.m_Joint, e.m_Damping); b3MotorJoint_SetMaxSpringForce(J.m_Joint, e.m_MaxForce);
+            b3MotorJoint_SetAngularHertz(J.m_Joint, e.m_MaxTorque > 0 ? e.m_Hertz : 0.0f); b3MotorJoint_SetAngularDampingRatio(J.m_Joint, e.m_Damping); b3MotorJoint_SetMaxSpringTorque(J.m_Joint, e.m_MaxTorque);
+            b3Body_SetAwake(Id, true);
+        }
     }
 
     // A mouse joint as Box2D v3 makes it: a static anchor and a motor joint whose spring (solved in the step, soft and stable at any stiffness)

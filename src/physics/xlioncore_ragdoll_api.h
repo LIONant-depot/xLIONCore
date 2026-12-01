@@ -57,6 +57,7 @@ namespace xlioncore::physics
         float   m_FeedForward = 0.3f;   // the velocity motor's torque cap, in spring torques per radian (0: spring only)
         bool    m_bSupported  = true;
         std::span<const float> m_JointTone;     // KD4b: a stiffness factor per joint of the graph (empty: all 1)
+        float   m_MuscleCap   = 0.0f;   // R211: > 0, the joints pull as capped muscles (at most this x their gravity load): contacts win (SetTrackingTargets)
         float   m_RootAssist  = 0.0f;   // a capped push of the root body toward the animated root (residual force control, Yuan & Kitani 2020): the cap in
                                         // units of the body's weight (0: off; 0.1: at most 10 % of M g, and its torque at most that force x 0.3 m). Not physical
                                         // (R114: no magic) - a measured dial: RagdollRootAssistUsed says how much it pushed
@@ -142,6 +143,13 @@ namespace xlioncore::physics
     XLIONCORE_API bool           RagdollBodyFrame( const ragdoll& Ragdoll, int iBody, xanimation::rigid& Out ) noexcept;
     XLIONCORE_API void           PullRagdollBody( ragdoll& Ragdoll, int iBody, const xmath::fvec3& Local, const xmath::fvec3& Target, float Hertz = 12.0f ) noexcept;
     XLIONCORE_API void           ReleaseRagdollPull( ragdoll& Ragdoll ) noexcept;
+
+    // R211 (the IK drives the ragdoll): bodies pulled toward world frames, each a motor joint to a static anchor as PullRagdollBody, with its
+    // force and torque CAPPED - a capped pull loses to a contact (the floor, a wall), so physics keeps the last word. Call before each step;
+    // slots beyond Effectors.size() are let go. MaxForce in N, MaxTorque in N m (0: position only).
+    struct ragdoll_effector { int m_Body = -1; xanimation::rigid m_Target; float m_Hertz = 8.0f, m_Damping = 1.0f, m_MaxForce = 0, m_MaxTorque = 0; };
+    XLIONCORE_API void           SetRagdollEffectors( ragdoll& Ragdoll, std::span<const ragdoll_effector> Effectors ) noexcept;
+    XLIONCORE_API float          RagdollMass( const ragdoll& Ragdoll ) noexcept;
 }
 
 #endif

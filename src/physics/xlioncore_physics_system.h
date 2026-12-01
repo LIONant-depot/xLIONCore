@@ -77,6 +77,8 @@ namespace xlioncore::physics
         b3BodyId                    m_PullAnchor = b3_nullBodyId;   // the editor's hand (PullRagdollBody): a static anchor and a motor joint to the grabbed body
         b3JointId                   m_PullJoint  = b3_nullJointId;
         int                         m_PullBody   = -1;
+        struct effector_joint { b3BodyId m_Anchor = b3_nullBodyId; b3JointId m_Joint = b3_nullJointId; int m_Body = -1; };
+        std::vector<effector_joint> m_Effectors;                    // R211: SetRagdollEffectors' pulls (a foot to where the IK put it), one per slot
         std::vector<double>         m_TrackErr;                     // per-joint squared error sum (rad^2) and the steps measured (the trace)
         int                         m_nTrack     = 0;
         std::vector<xanimation::rigid> m_TrackTarget;               // the body frames TrackRagdoll last aimed at (the steps that follow pull toward them)

@@ -376,6 +376,8 @@ namespace xlioncore::physics
             Cur[i]  = xanimation::BodyFromBone(BoneCur[b],  G.m_Bodies[i]);
             Prev[i] = xanimation::BodyFromBone(BonePrev[b], G.m_Bodies[i]);
         }
+        if (!P.m_bSupported && !Box.m_Bodies.empty() && b3Body_GetType(Box.m_Bodies[0]) == b3_kinematicBody && R.m_nTrack > 0)
+            b3Body_SetType(Box.m_Bodies[0], b3_dynamicBody);     // (R211: support taken away while tracking - a fall: the root is a body again)
         if (P.m_bSupported)
         {
             const auto Root = Box.m_Bodies[0];

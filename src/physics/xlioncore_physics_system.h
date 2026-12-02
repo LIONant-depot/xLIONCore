@@ -92,7 +92,9 @@ namespace xlioncore::physics
         // the transaction (tests/test_ragdoll_track_replay.cpp)
         std::FILE*                  m_pStepLog = nullptr;
         xanimation::ragdoll_step    m_StepRec;                      // the step being recorded (targets and hits gathered before it, frames after)
-        std::vector<xanimation::rigid> m_TrackPrev;                 // TrackRagdoll's last call: the target one step back and its settings
+        std::vector<xanimation::rigid> m_TrackPrev;
+        std::vector<std::vector<xanimation::rigid>> m_StepCur; std::vector<xanimation::rigid> m_StepPrev;     // (m_StepPrev: the pose one step before the next - the drives' feed-forward velocity)      // (2026-12-03, R218/R219: the animation's body frames for each COMING physics step, sampled at its own time; ApplySupport takes one per step)
+        float m_TrackMuscleCap = 0, m_TrackSpringCap = 0;                 // TrackRagdoll's last call: the target one step back and its settings
         float                       m_TrackGain = 0, m_TrackDamping = 1, m_TrackFF = 0, m_TrackDt = 0;
         std::vector<float>          m_TrackTone;                    // KD4b: TrackRagdoll's last per-joint tone (recorded with each step)
         bool                        m_bTrackSupported = false;
@@ -294,6 +296,13 @@ namespace xlioncore::physics
             for (auto& p : m_Ragdolls)
             {
                 auto& R = *p;
+                if (!R.m_StepCur.empty() && !R.m_bWalk && R.m_TrackGravityFF <= 0 && !R.m_pPose && !R.m_pClip && Dt > 0 && R.m_StepCur.front().size() == R.m_Graph.m_Bodies.size())
+                {   // (per-step targets: this step's own pose - a slow frame's several steps no longer pull toward one stale pose)
+                    auto Cur = std::move(R.m_StepCur.front()); R.m_StepCur.erase(R.m_StepCur.begin());
+                    const auto& Prev = R.m_StepPrev.size() == Cur.size() ? R.m_StepPrev : (R.m_TrackTarget.size() == Cur.size() ? R.m_TrackTarget : Cur);     // (NOT the last target: Prev = Cur made the feed-forward motor brake every joint to zero speed - 31 deg behind)
+                    xanimation::SetTrackingTargets(R.m_Runtime.m_Box, R.m_Graph, Cur, R.m_TrackGain, R.m_TrackDamping, Prev, Dt, R.m_TrackFF, 9.81f, R.m_TrackTone, R.m_TrackMuscleCap, R.m_TrackSpringCap);
+                    R.m_TrackPrev = Prev; R.m_StepPrev = Cur; R.m_TrackTarget = std::move(Cur);
+                }
                 if (R.m_bTrackSupported && !R.m_TrackTarget.empty() && !R.m_Runtime.m_Box.m_Bodies.empty() && Dt > 0)
                     b3Body_SetTargetTransform(R.m_Runtime.m_Box.m_Bodies[0], b3MakeWorldTransform(xanimation::ToB3(R.m_TrackTarget[0])), Dt, true);
                 if (R.m_RootAssist > 0 && !R.m_bTrackSupported && !R.m_TrackTarget.empty() && !R.m_Runtime.m_Box.m_Bodies.empty() && Dt > 0)

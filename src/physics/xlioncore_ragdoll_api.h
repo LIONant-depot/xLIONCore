@@ -149,8 +149,11 @@ namespace xlioncore::physics
     // R211 (the IK drives the ragdoll): bodies pulled toward world frames, each a motor joint to a static anchor as PullRagdollBody, with its
     // force and torque CAPPED - a capped pull loses to a contact (the floor, a wall), so physics keeps the last word. Call before each step;
     // slots beyond Effectors.size() are let go. MaxForce in N, MaxTorque in N m (0: position only).
-    struct ragdoll_effector { int m_Body = -1; xanimation::rigid m_Target; float m_Hertz = 8.0f, m_Damping = 1.0f, m_MaxForce = 0, m_MaxTorque = 0; };
+    struct ragdoll_effector { int m_Body = -1; xanimation::rigid m_Target; float m_Hertz = 8.0f, m_Damping = 1.0f, m_MaxForce = 0, m_MaxTorque = 0; xmath::fvec3 m_Velocity{ 0, 0, 0 }; float m_MaxVelocityForce = 0; xmath::fvec3 m_AngularVelocity{ 0, 0, 0 }; float m_MaxVelocityTorque = 0; };     // (m_MaxVelocityForce > 0: PuppetMaster's pin - a velocity drive to m_Velocity, capped, solved in the step; no spring, nothing rings)
     XLIONCORE_API void           SetRagdollEffectors( ragdoll& Ragdoll, std::span<const ragdoll_effector> Effectors ) noexcept;
+    // 2026-12-03 (R218/R219): the animated bone worlds one step before the first coming physics step, then one for each coming step (call after
+    // TrackRagdoll, which clears them): [0] is the feed-forward's previous pose, step i pulls toward [i + 1]
+    XLIONCORE_API void           SetRagdollStepTargets( ragdoll& Ragdoll, std::span<const std::vector<xanimation::rigid>> BoneWorlds ) noexcept;
     XLIONCORE_API float          RagdollMass( const ragdoll& Ragdoll ) noexcept;
     // R211 meters: a body's touching shapes' world box (exact for spheres, capsules and boxes along the world axes: a wall or floor face's
     // depth is Max - face), false when it has none; each joint's drive load (|torque| / its muscle cap; -1: the joint is an uncapped spring)

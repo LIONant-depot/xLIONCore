@@ -240,7 +240,8 @@ namespace xlioncore::physics
             C.m_Planes.clear();
             b3World_CollideMover(World, P, &Mover, b3DefaultQueryFilter(), [](b3ShapeId S, const b3PlaneResult* pR, int n, void* p) -> bool
             {
-                if (b3Body_GetType(b3Shape_GetBody(S)) == b3_dynamicBody || b3Shape_IsSensor(S)) return true;
+                // (a ragdoll's bodies have no entity: a Supported ragdoll's kinematic hips pushed its own capsule 42 cm a step - locomotion gate 3, 2026-12-02)
+                if (b3Body_GetType(b3Shape_GetBody(S)) == b3_dynamicBody || b3Shape_IsSensor(S) || b3Body_GetUserData(b3Shape_GetBody(S)) == nullptr) return true;
                 for (int i = 0; i < n; ++i) static_cast<ctx*>(p)->m_Planes.push_back({ pR[i].plane, FLT_MAX, 0.0f, true });
                 return true;
             }, &C);
@@ -249,7 +250,7 @@ namespace xlioncore::physics
                 C.m_Planes.push_back({ { { E.m_Normal.m_X, E.m_Normal.m_Y, E.m_Normal.m_Z }, E.m_Offset - (E.m_Normal.m_X * Moved.x + E.m_Normal.m_Y * Moved.y + E.m_Normal.m_Z * Moved.z) }, FLT_MAX, 0.0f, true });
             const b3Vec3 Want{ float(Target.x - P.x), float(Target.y - P.y), float(Target.z - P.z) };
             auto D = b3SolvePlanes(Want, C.m_Planes.data(), int(C.m_Planes.size())).delta;
-            const float F = b3World_CastMover(World, P, &Mover, D, b3DefaultQueryFilter(), [](b3ShapeId S, void*) -> bool { return b3Body_GetType(b3Shape_GetBody(S)) != b3_dynamicBody && !b3Shape_IsSensor(S); }, nullptr);
+            const float F = b3World_CastMover(World, P, &Mover, D, b3DefaultQueryFilter(), [](b3ShapeId S, void*) -> bool { return b3Body_GetType(b3Shape_GetBody(S)) != b3_dynamicBody && !b3Shape_IsSensor(S) && b3Body_GetUserData(b3Shape_GetBody(S)) != nullptr; }, nullptr);
             D = b3Vec3{ D.x * F, D.y * F, D.z * F };
             P = b3Pos{ P.x + D.x, P.y + D.y, P.z + D.z };
             if (D.x * D.x + D.y * D.y + D.z * D.z < 1e-8f) break;
@@ -435,6 +436,8 @@ namespace xlioncore::physics
         }
         // (these were inside the comment above since ba5b7b2 - never set: the replay, MeasureTracking and the per-step support read them)
         R.m_TrackTone.assign(P.m_JointTone.begin(), P.m_JointTone.end()); R.m_TrackPrev = Prev; R.m_TrackGain = P.m_Gain; R.m_TrackDamping = P.m_Damping; R.m_TrackFF = P.m_FeedForward; R.m_TrackDt = Dt; R.m_bTrackSupported = P.m_bSupported;
+        R.m_TrackMuscleCap = P.m_MuscleCap; R.m_TrackSpringCap = P.m_SpringCap;
+        R.m_StepCur.clear();
         R.m_TrackTarget = Cur;              // (the steps until the next call pull toward these: ragdoll::MeasureTracking measures each)
         R.m_TrackGravityFF = P.m_bSupported ? 0.0f : P.m_GravityFF;
         R.m_RootAssist = P.m_bSupported ? 0.0f : P.m_RootAssist;
@@ -762,6 +765,19 @@ namespace xlioncore::physics
         return M;
     }
 
+    void SetRagdollStepTargets( ragdoll& R, std::span<const std::vector<xanimation::rigid>> BoneWorlds ) noexcept
+    {
+        const auto& G = R.m_Graph; R.m_StepCur.clear(); R.m_StepPrev.clear();
+        for (const auto& W : BoneWorlds)
+        {
+            std::vector<xanimation::rigid> Cur(G.m_Bodies.size()); bool bOk = true;
+            for (std::size_t i = 0; i < G.m_Bodies.size(); ++i) { const auto b = std::size_t(G.m_Bodies[i].m_Bone); if (b >= W.size()) { bOk = false; break; } Cur[i] = xanimation::BodyFromBone(W[b], G.m_Bodies[i]); }
+            if (!bOk) { R.m_StepCur.clear(); return; }
+            R.m_StepCur.push_back(std::move(Cur));
+        }
+        if (!R.m_StepCur.empty()) { R.m_StepPrev = std::move(R.m_StepCur.front()); R.m_StepCur.erase(R.m_StepCur.begin()); }     // (the first is the pose one step before the first coming step)
+    }
+
     void SetRagdollEffectors( ragdoll& R, std::span<const ragdoll_effector> E ) noexcept
     {
         const auto& B = R.m_Runtime.m_Box.m_Bodies;
@@ -785,7 +801,10 @@ namespace xlioncore::physics
             }
             b3Joint_SetLocalFrameA(J.m_Joint, Tf);
             b3MotorJoint_SetLinearHertz(J.m_Joint, e.m_Hertz); b3MotorJoint_SetLinearDampingRatio(J.m_Joint, e.m_Damping); b3MotorJoint_SetMaxSpringForce(J.m_Joint, e.m_MaxForce);
-            b3MotorJoint_SetAngularHertz(J.m_Joint, e.m_MaxTorque > 0 ? e.m_Hertz : 0.0f); b3MotorJoint_SetAngularDampingRatio(J.m_Joint, e.m_Damping); b3MotorJoint_SetMaxSpringTorque(J.m_Joint, e.m_MaxTorque);
+            b3MotorJoint_SetLinearVelocity(J.m_Joint, xanimation::ToB3(e.m_Velocity)); b3MotorJoint_SetMaxVelocityForce(J.m_Joint, e.m_MaxVelocityForce);
+            if (e.m_MaxVelocityForce > 0) b3MotorJoint_SetMaxSpringForce(J.m_Joint, 0.0f);
+            b3MotorJoint_SetAngularVelocity(J.m_Joint, xanimation::ToB3(e.m_AngularVelocity)); b3MotorJoint_SetMaxVelocityTorque(J.m_Joint, e.m_MaxVelocityTorque);
+            b3MotorJoint_SetAngularHertz(J.m_Joint, e.m_MaxTorque > 0 ? e.m_Hertz : 0.0f); b3MotorJoint_SetAngularDampingRatio(J.m_Joint, e.m_Damping); b3MotorJoint_SetMaxSpringTorque(J.m_Joint, e.m_MaxVelocityTorque > 0 ? 0.0f : e.m_MaxTorque);
             b3Body_SetAwake(Id, true);
         }
     }

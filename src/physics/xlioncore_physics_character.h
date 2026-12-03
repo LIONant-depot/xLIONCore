@@ -252,7 +252,9 @@ namespace xlioncore::physics
         const bool bInput = Move.m_X * Move.m_X + Move.m_Z * Move.m_Z > 1e-6f;
         float Amax = bInput ? C.m_MaxAcceleration : C.m_BrakingDeceleration;
         if (!C.m_bGrounded) Amax *= C.m_AirControl;
-        xmath::fvec3 A = Dv * std::min(C.m_DriveGain, 1.0f / Dt);
+        // (the soft drive only while it is asked to move - slopes and loads slow it; braking is a hard stop at BrakingDeceleration: the soft
+        // drive's tail stretched a run's stop to 0.53 m, job 638)
+        xmath::fvec3 A = Dv * (bInput ? std::min(C.m_DriveGain, 1.0f / Dt) : 1.0f / Dt);
         if (const float An = A.Length(); An > Amax) A = A * (Amax / An);
         xmath::fvec3 Fh = A * m;
         if (const float Fn = Fh.Length(), Cap = C.m_MaxPushForce * m * g; Fn > Cap) Fh = Fh * (Cap / Fn);

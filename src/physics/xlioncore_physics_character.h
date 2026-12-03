@@ -186,8 +186,20 @@ namespace xlioncore::physics
 
         C.m_JumpTimer = std::max(0.0f, C.m_JumpTimer - Dt);
         const bool bHit = B3_IS_NON_NULL(H.m_Shape);
-        const float Dist = bHit ? (Rp > 0 ? H.m_Fraction * Sweep + Rp : H.m_Fraction * Reach) : Reach;     // (from the probe's start down to the ground)
         const float CosLimit = std::cos(C.m_SlopeLimit * 0.017453293f);
+        if (bHit && H.m_bSphere && H.m_Normal.y < CosLimit)
+        {   // the sphere met an edge (a step's, a platform's): its normal points at the sphere, not up - job 631 read a 20 cm step as a wall
+            // and stopped at it. The surface past the edge says what it is: a short ray down just beyond the hit point, away from the middle
+            float Dx = float(H.m_Point.x - P.x), Dz = float(H.m_Point.z - P.z); const float Dl = std::sqrt(Dx * Dx + Dz * Dz);
+            if (Dl > 1e-4f) { Dx /= Dl; Dz /= Dl; }
+            details::ground_hit E = H; E.m_Shape = b3_nullShapeId; E.m_bSphere = false; E.m_Fraction = 1;
+            const b3Pos Q{ H.m_Point.x + 0.02f * Dx, H.m_Point.y + 0.05f, H.m_Point.z + 0.02f * Dz };
+            b3World_CastRay(b3Body_GetWorld(Body), Q, b3Vec3{ 0, -0.1f, 0 }, F, details::CharacterRay, &E);
+            if (B3_IS_NON_NULL(E.m_Shape) && E.m_Normal.y >= CosLimit) H.m_Normal = E.m_Normal;
+        }
+        // (from the probe's start down to the ground: the sphere's touch point's height - its centre stops short of an edge it touches off to
+        // the side, by up to its radius)
+        const float Dist = bHit ? (Rp > 0 ? float(P.y - H.m_Point.y) : H.m_Fraction * Reach) : Reach;
         C.m_bGrounded = bHit && H.m_Normal.y >= CosLimit && C.m_JumpTimer <= 0;
         C.m_bSliding = bHit && H.m_Normal.y < CosLimit && Dist < Ride + 0.05f;      // (touching ground too steep to stand on)
         C.m_GroundDistance = Dist - Mid;                               // (the ORIGIN's height over the ground: 0 when the origin is the feet and it stands)

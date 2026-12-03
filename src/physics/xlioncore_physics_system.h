@@ -311,6 +311,11 @@ namespace xlioncore::physics
                 }
                 else if (pLoco) Move = xmath::fvec3(pLoco->m_Move.m_X, 0, pLoco->m_Move.m_Z);
                 StepCharacter(C, Body.m_BodyId, Move, bJump, Dt);
+                if (C.m_bPlayer)                                    // (the host's follow camera orbits the player's capsule, animation or not)
+                {
+                    const b3Pos P = b3Body_GetPosition(Body.m_BodyId);
+                    pGame->m_PlayerPos[0] = float(P.x); pGame->m_PlayerPos[1] = float(P.y); pGame->m_PlayerPos[2] = float(P.z); pGame->m_bPlayerPos = true;
+                }
             });
         }
 

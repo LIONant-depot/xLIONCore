@@ -5,7 +5,7 @@
 // move the capsule"): a DYNAMIC capsule moved by forces only - no teleport, no velocity set - so it stands on moving platforms, sinks
 // a platform by its weight, and pushes a crate only as hard as its feet can (two-way: xbox3d JointDriveTest TestKickBox).
 // Put it on a root body with a capsule collider and PhysicsDynamics (its mass). Every physics step:
-//  - ground: a ray down from the body's centre; the capsule floats RideGap above the ground on a spring (Unreal CharacterMovement's
+//  - ground: a ray down from the capsule's middle; the capsule's bottom floats RideGap above the ground on a spring (Unreal CharacterMovement's
 //    step-up and slope walking come from it): support = m g + k x - c v, k and c from SupportHertz / SupportDamping on the body's mass,
 //    capped at MaxSupport x m g, never pulling down; the opposite force goes into the ground body at the hit (a platform sinks by weight)
 //  - walking: the stick (the game's input, when Player) or Locomotion.Move is the wanted velocity RELATIVE TO THE GROUND (a moving
@@ -50,7 +50,7 @@ namespace xlioncore::physics
         xmath::fvec3            m_GroundVelocity  {0, 0, 0};    // the ground body's velocity under the capsule (a moving platform)
         xmath::fvec3            m_GroundNormal    {0, 1, 0};
         xmath::fvec3            m_WantedVelocity  {0, 0, 0};    // relative to the ground
-        float                   m_GroundDistance  = 0;          // m from the capsule's bottom to the ground
+        float                   m_GroundDistance  = 0;          // m: the body's origin over the ground (a capsule whose bottom is RideGap over the origin: 0 standing)
         float                   m_SupportForce    = 0;          // N
         float                   m_JumpTimer       = 0;
         bool                    m_bJumpHeld       = false;
@@ -77,7 +77,7 @@ namespace xlioncore::physics
         , obj_member<"GroundVelocity", &character_controller::m_GroundVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground body's velocity under it (a moving platform)">>
         , obj_member<"GroundNormal", &character_controller::m_GroundNormal, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"WantedVelocity", &character_controller::m_WantedVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Where it wants to go, relative to the ground">>
-        , obj_member<"GroundDistance", &character_controller::m_GroundDistance, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"GroundDistance", &character_controller::m_GroundDistance, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"m: the body's origin over the ground. Make the origin the feet: put the capsule's bottom RideGap over it, and this reads 0 while it stands">>
         , obj_member<"SupportForce", &character_controller::m_SupportForce, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"N: what the ground spring pushes now (its weight on a platform)">>
         )
     };
@@ -85,11 +85,17 @@ namespace xlioncore::physics
 
     namespace details
     {
-        struct ground_hit { b3ShapeId m_Shape = b3_nullShapeId; b3Pos m_Point{}; b3Vec3 m_Normal{}; float m_Fraction = 1; b3BodyId m_Self = b3_nullBodyId; };
+        struct ground_hit
+        {
+            b3ShapeId m_Shape = b3_nullShapeId; b3Pos m_Point{}; b3Vec3 m_Normal{}; float m_Fraction = 1; b3BodyId m_Self = b3_nullBodyId;
+            b3BodyId m_Skip[32]; int m_nSkip = 0;          // (the bodies a filter joint keeps off it: its own ragdoll - RagdollIgnoreEntity)
+        };
         inline float CharacterRay(b3ShapeId Shape, b3Pos Point, b3Vec3 Normal, float Fraction, uint64_t, int, int, void* pContext)
         {
             auto& H = *static_cast<ground_hit*>(pContext);
-            if (B3_ID_EQUALS(b3Shape_GetBody(Shape), H.m_Self) || b3Shape_IsSensor(Shape)) return -1;     // (itself; a sensor: go on)
+            const b3BodyId B = b3Shape_GetBody(Shape);
+            if (B3_ID_EQUALS(B, H.m_Self) || b3Shape_IsSensor(Shape)) return -1;     // (itself; a sensor: go on)
+            for (int i = 0; i < H.m_nSkip; ++i) if (B3_ID_EQUALS(B, H.m_Skip[i])) return -1;      // (its own ragdoll's legs are not ground)
             H.m_Shape = Shape; H.m_Point = Point; H.m_Normal = Normal; H.m_Fraction = Fraction;
             return Fraction;
         }
@@ -105,16 +111,33 @@ namespace xlioncore::physics
         if (m <= 0) return;
 
         // the capsule's bottom below the body's origin (the body stays upright): the lowest point of its shapes
-        float Bottom = 0;
+        // and the ray starts at the capsule's middle (the origin may be at the feet, on the ground: a ray from there sees nothing)
+        float Bottom = 1e9f, Top = -1e9f;
         {
             b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
             for (int i = 0; i < n; ++i)
-                if (b3Shape_GetType(Sh[i]) == b3_capsuleShape) { const auto Cp = b3Shape_GetCapsule(Sh[i]); Bottom = std::min(Bottom, std::min(Cp.center1.y, Cp.center2.y) - Cp.radius); }
+                if (b3Shape_GetType(Sh[i]) == b3_capsuleShape)
+                {
+                    const auto Cp = b3Shape_GetCapsule(Sh[i]);
+                    Bottom = std::min(Bottom, std::min(Cp.center1.y, Cp.center2.y) - Cp.radius); Top = std::max(Top, std::max(Cp.center1.y, Cp.center2.y) + Cp.radius);
+                }
+            if (Bottom > Top) { Bottom = 0; Top = 0; }               // (no capsule: the origin is the bottom)
         }
-        const b3Pos P = b3Body_GetPosition(Body);
+        const float Mid = 0.5f * (Bottom + Top);
+        const b3Pos O = b3Body_GetPosition(Body);
+        const b3Pos P{ O.x, O.y + Mid, O.z };
         const b3Vec3 V = b3Body_GetLinearVelocity(Body);
-        const float Ride = -Bottom + C.m_RideGap;                   // from the origin down to where the ground should be
+        const float Ride = Mid - Bottom + C.m_RideGap;              // from the ray's start down to where the ground should be
         details::ground_hit H; H.m_Self = Body;
+        {
+            b3JointId Js[64]; const int nJ = b3Body_GetJoints(Body, Js, 64);
+            for (int j = 0; j < nJ && H.m_nSkip < 32; ++j)
+                if (b3Joint_GetType(Js[j]) == b3_filterJoint)
+                {
+                    const b3BodyId A = b3Joint_GetBodyA(Js[j]), Bb = b3Joint_GetBodyB(Js[j]);
+                    H.m_Skip[H.m_nSkip++] = B3_ID_EQUALS(A, Body) ? Bb : A;
+                }
+        }
         b3ShapeId Own[1]; b3QueryFilter F = b3DefaultQueryFilter();
         if (b3Body_GetShapes(Body, Own, 1) == 1) { const b3Filter Sf = b3Shape_GetFilter(Own[0]); F.categoryBits = Sf.categoryBits; F.maskBits = Sf.maskBits; }
         const float Reach = Ride + C.m_ProbeLength;
@@ -125,7 +148,7 @@ namespace xlioncore::physics
         const float Dist = bHit ? H.m_Fraction * Reach : Reach;
         const float CosLimit = std::cos(C.m_SlopeLimit * 0.017453293f);
         C.m_bGrounded = bHit && H.m_Normal.y >= CosLimit && C.m_JumpTimer <= 0;
-        C.m_GroundDistance = Dist + Bottom;
+        C.m_GroundDistance = Dist - Mid;                               // (the ORIGIN's height over the ground: 0 when the origin is the feet and it stands)
         C.m_GroundNormal = bHit ? xmath::fvec3(H.m_Normal.x, H.m_Normal.y, H.m_Normal.z) : xmath::fvec3(0, 1, 0);
         const b3BodyId Ground = bHit ? b3Shape_GetBody(H.m_Shape) : b3_nullBodyId;
         const bool bGroundDynamic = bHit && b3Body_GetType(Ground) == b3_dynamicBody;

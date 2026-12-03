@@ -187,6 +187,9 @@ namespace xlioncore
             static constexpr std::uint32_t RUN = 1u << 0, JUMP = 1u << 1, ACTION = 1u << 2;
         };
         input m_Input;                              // (appended last: modules built before it keep the members above at their places)
+        // Where the player's character is (world), written each frame by the animation of the stick-driven character (K4) - the host's follow camera
+        // orbits it (Tomas 2026-12-03 17:10Z: the player-controller gym, W A S D + mouse). m_bPlayerPos false: no player this frame
+        mutable float m_PlayerPos[3] = {}; mutable bool m_bPlayerPos = false;     // (mutable: systems see the game const; this is their one output to the host)
     };
 }
 

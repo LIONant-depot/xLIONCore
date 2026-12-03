@@ -49,6 +49,9 @@ namespace xlioncore::physics
         xmath::fvec3            m_Velocity        {0, 0, 0};    // world
         xmath::fvec3            m_GroundVelocity  {0, 0, 0};    // the ground body's velocity under the capsule (a moving platform)
         xmath::fvec3            m_GroundNormal    {0, 1, 0};
+        xmath::fvec3            m_GroundAngularVelocity {0, 0, 0};  // rad/s, world: the ground body's spin (a turntable)
+        xmath::fvec3            m_GroundCenter    {0, 0, 0};    // the ground body's centre of mass, world
+        xmath::fvec3            m_GroundCenterVelocity {0, 0, 0};   // the ground body's velocity at its centre of mass, world
         xmath::fvec3            m_WantedVelocity  {0, 0, 0};    // relative to the ground
         float                   m_GroundDistance  = 0;          // m: the body's origin over the ground (a capsule whose bottom is RideGap over the origin: 0 standing)
         float                   m_SupportForce    = 0;          // N
@@ -76,6 +79,9 @@ namespace xlioncore::physics
         , obj_member<"Velocity", &character_controller::m_Velocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"GroundVelocity", &character_controller::m_GroundVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground body's velocity under it (a moving platform)">>
         , obj_member<"GroundNormal", &character_controller::m_GroundNormal, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"GroundAngularVelocity", &character_controller::m_GroundAngularVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"rad/s, world: the ground body's spin (a turntable). Its Y is the yaw the facing follows (Unreal's base rotation)">>
+        , obj_member<"GroundCenter", &character_controller::m_GroundCenter, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground body's centre of mass, world (with GroundCenterVelocity and GroundAngularVelocity: GroundPointVelocity)">>
+        , obj_member<"GroundCenterVelocity", &character_controller::m_GroundCenterVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"WantedVelocity", &character_controller::m_WantedVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Where it wants to go, relative to the ground">>
         , obj_member<"GroundDistance", &character_controller::m_GroundDistance, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"m: the body's origin over the ground. Make the origin the feet: put the capsule's bottom RideGap over it, and this reads 0 while it stands">>
         , obj_member<"SupportForce", &character_controller::m_SupportForce, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"N: what the ground spring pushes now (its weight on a platform)">>
@@ -99,6 +105,14 @@ namespace xlioncore::physics
             H.m_Shape = Shape; H.m_Point = Point; H.m_Normal = Normal; H.m_Fraction = Fraction;
             return Fraction;
         }
+    }
+
+    // The ground's velocity at a world point (a planted foot) from the controller's readouts: v = v_centre + w x (p - centre). Zero off the
+    // ground or on static ground. (For the animation: carry each planted foot with a moving or turning platform.)
+    inline xmath::fvec3 GroundPointVelocity(const character_controller& C, const xmath::fvec3& P) noexcept
+    {
+        const auto R = P - C.m_GroundCenter; const auto& W = C.m_GroundAngularVelocity;
+        return C.m_GroundCenterVelocity + xmath::fvec3(W.m_Y * R.m_Z - W.m_Z * R.m_Y, W.m_Z * R.m_X - W.m_X * R.m_Z, W.m_X * R.m_Y - W.m_Y * R.m_X);
     }
 
     inline constexpr std::uint64_t kCarrierCategoryBit = 1ull << 62;     // a CharacterController's capsule: its ONLY category bit (Box3D's default is all ones), so feet casts skip categoryBits == this
@@ -162,6 +176,13 @@ namespace xlioncore::physics
         b3Vec3 Vg{ 0, 0, 0 };
         if (bHit && b3Body_GetType(Ground) != b3_staticBody) Vg = b3Body_GetWorldPointVelocity(Ground, H.m_Point);
         C.m_GroundVelocity = C.m_bGrounded ? xmath::fvec3(Vg.x, Vg.y, Vg.z) : xmath::fvec3(0, 0, 0);
+        C.m_GroundAngularVelocity = C.m_GroundCenter = C.m_GroundCenterVelocity = xmath::fvec3(0, 0, 0);
+        if (C.m_bGrounded && b3Body_GetType(Ground) != b3_staticBody)     // (what carries a planted foot: GroundPointVelocity)
+        {
+            const b3Vec3 W = b3Body_GetAngularVelocity(Ground), Vc = b3Body_GetLinearVelocity(Ground); const b3Pos Cm = b3Body_GetWorldCenter(Ground);
+            C.m_GroundAngularVelocity = xmath::fvec3(W.x, W.y, W.z); C.m_GroundCenterVelocity = xmath::fvec3(Vc.x, Vc.y, Vc.z);
+            C.m_GroundCenter = xmath::fvec3(float(Cm.x), float(Cm.y), float(Cm.z));
+        }
         C.m_Velocity = xmath::fvec3(V.x, V.y, V.z);
 
         b3Vec3 Force{ 0, 0, 0 };

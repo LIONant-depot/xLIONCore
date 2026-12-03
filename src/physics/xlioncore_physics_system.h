@@ -320,7 +320,7 @@ namespace xlioncore::physics
         }
 
         // PhysicsJoint.PingPong: a motor with limits turns back at each limit (moving platforms by force), before each physics step
-        void StepPingPong(void) noexcept
+        void StepPingPong(float Dt) noexcept
         {
             xecs::query::instance Q;
             Q.m_Must.AddFromComponents<physics_joint>();
@@ -329,17 +329,29 @@ namespace xlioncore::physics
             {
                 if (Entity.isZombie() || !J.m_bPingPong || !J.m_EnableMotor || !J.m_EnableLimit || !b3Joint_IsValid(J.m_JointId)) return;
                 const float Margin = 0.02f * std::max(1e-3f, J.m_UpperLimit - J.m_LowerLimit);
+                const bool bPrismatic = J.m_Kind == physics_joint::kind::PRISMATIC;
+                if (J.m_PauseLeft > 0)                              // (waiting at a limit: then on, the other way)
+                {
+                    J.m_PauseLeft -= Dt;
+                    if (J.m_PauseLeft <= 0) { if (bPrismatic) b3PrismaticJoint_SetMotorSpeed(J.m_JointId, J.m_ResumeSpeed); else b3RevoluteJoint_SetMotorSpeed(J.m_JointId, J.m_ResumeSpeed); b3Joint_WakeBodies(J.m_JointId); }
+                    return;
+                }
+                const auto Turn = [&](float S) noexcept      // (back the other way, after the pause if there is one; a stopped motor still holds its load)
+                {
+                    if (J.m_PingPongPause > 0) { J.m_PauseLeft = J.m_PingPongPause; J.m_ResumeSpeed = -S; S = 0; } else S = -S;
+                    if (bPrismatic) b3PrismaticJoint_SetMotorSpeed(J.m_JointId, S); else b3RevoluteJoint_SetMotorSpeed(J.m_JointId, S);
+                };
                 if (J.m_Kind == physics_joint::kind::PRISMATIC)
                 {
                     const float X = b3PrismaticJoint_GetTranslation(J.m_JointId), S = b3PrismaticJoint_GetMotorSpeed(J.m_JointId);
-                    if (X >= J.m_UpperLimit - Margin && S > 0) b3PrismaticJoint_SetMotorSpeed(J.m_JointId, -S);
-                    else if (X <= J.m_LowerLimit + Margin && S < 0) b3PrismaticJoint_SetMotorSpeed(J.m_JointId, -S);
+                    if (X >= J.m_UpperLimit - Margin && S > 0) Turn(S);
+                    else if (X <= J.m_LowerLimit + Margin && S < 0) Turn(S);
                 }
                 else if (J.m_Kind == physics_joint::kind::REVOLUTE)
                 {
                     const float X = b3RevoluteJoint_GetAngle(J.m_JointId) * 57.29578f, S = b3RevoluteJoint_GetMotorSpeed(J.m_JointId);
-                    if (X >= J.m_UpperLimit - Margin && S > 0) b3RevoluteJoint_SetMotorSpeed(J.m_JointId, -S);
-                    else if (X <= J.m_LowerLimit + Margin && S < 0) b3RevoluteJoint_SetMotorSpeed(J.m_JointId, -S);
+                    if (X >= J.m_UpperLimit - Margin && S > 0) Turn(S);
+                    else if (X <= J.m_LowerLimit + Margin && S < 0) Turn(S);
                 }
                 else return;
                 b3Joint_WakeBodies(J.m_JointId);
@@ -726,7 +738,7 @@ namespace xlioncore::physics
 
                 ApplyHits();
                 StepCharacters(pGame);
-                StepPingPong();
+                StepPingPong(pGame->m_Time.m_FixedDeltaTime);
                 ApplySupport(pGame->m_Time.m_FixedDeltaTime);
                 for (auto& p : m_Ragdolls) p->RecordBeforeStep();
                 m_Backend.Step(pGame->m_Time.m_FixedDeltaTime);

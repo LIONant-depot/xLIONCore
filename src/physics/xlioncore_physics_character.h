@@ -33,6 +33,7 @@ namespace xlioncore::physics
         float   m_WalkSpeed         = 1.4f;     // m/s at full stick
         float   m_RunSpeed          = 3.5f;     // m/s with Run
         float   m_MaxAcceleration   = 8.0f;     // m/s^2 toward the wanted velocity
+        float   m_DriveGain         = 6.0f;     // 1/s: acceleration per m/s short of the wanted speed (a soft drive: slopes and loads slow it, as they slow a person)
         float   m_BrakingDeceleration = 10.0f;  // m/s^2 to a stop with no input
         float   m_AirControl        = 0.2f;     // the share of MaxAcceleration in the air
         float   m_MaxPushForce      = 1.0f;     // x m g: the most the feet push sideways (friction): heavy crates and loads win
@@ -78,6 +79,7 @@ namespace xlioncore::physics
         , obj_member<"SupportDamping", &character_controller::m_SupportDamping, member_help<"The ground spring's damping ratio (1: critical)">>
         , obj_member<"MaxSupport", &character_controller::m_MaxSupport, member_help<"x its weight: the most the ground spring pushes (a hard landing compresses it)">>
         , obj_member<"SlopeLimit", &character_controller::m_SlopeLimit, member_help<"Degrees: steeper ground is not ground (no support, no walking: it slides)">>
+        , obj_member<"DriveGain", &character_controller::m_DriveGain, member_help<"1/s: the push per m/s short of the wanted speed (a soft drive). Up a slope the drive balances the slope's pull short of the wanted speed: it slows (10 deg ~ -0.3 m/s, 40 deg ~ -0.8 m/s at 6), and speeds up going down. Higher = stiffer">>
         , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground">>
         , obj_member<"AirDrag", &character_controller::m_AirDrag, member_help<"Air resistance: drag coefficient x frontal area in m2 (a standing person ~0.7, a skydiver spread ~1.0, 0 = none); force = 0.5 x 1.225 x AirDrag x speed squared, so a 70 kg body falls no faster than ~40 m/s">>
         , obj_member<"Jump", &character_controller::m_bJumpRequest, member_flags<flags::DONT_SAVE>, member_help<"Set it to jump once (Player off: a script's Space): it jumps when grounded, then clears">>
@@ -171,9 +173,9 @@ namespace xlioncore::physics
         }
         b3ShapeId Own[1]; b3QueryFilter F = b3DefaultQueryFilter();
         if (b3Body_GetShapes(Body, Own, 1) == 1) { const b3Filter Sf = b3Shape_GetFilter(Own[0]); F.categoryBits = Sf.categoryBits; F.maskBits = Sf.maskBits; }
-        // the ground probe: a sphere of 0.9 x the capsule's radius swept down from its middle (the reference controller's SphereCast): a ray
+        // the ground probe: a sphere of 0.98 x the capsule's radius swept down from its middle (the reference controller's SphereCast): a ray
         // fell off a ledge while the capsule's rim was still over it, and missed a step's edge; the hit's normal is the ground's
-        const float Reach = Ride + C.m_ProbeLength, Rp = 0.9f * Radius, Sweep = std::max(0.0f, Reach - Rp);
+        const float Reach = Ride + C.m_ProbeLength, Rp = 0.98f * Radius, Sweep = std::max(0.0f, Reach - Rp);
         if (Rp > 0)
         {
             const b3Vec3 Zero{ 0, 0, 0 }; const b3ShapeProxy Probe{ &Zero, 1, Rp }; H.m_bSphere = true;
@@ -208,7 +210,14 @@ namespace xlioncore::physics
         if (C.m_bGrounded)
         {   // the ground spring: m g + k x - c v (relative to the ground), never pulling down, capped
             const float w = 2.0f * 3.14159265f * C.m_SupportHertz, k = m * w * w, c = 2.0f * C.m_SupportDamping * m * w;
-            const float S = std::clamp(m * g + k * (Ride - Dist) - c * (V.y - Vg.y), 0.0f, C.m_MaxSupport * m * g);
+            // the reference controller's capsule touches the ground, so a platform coming at it pushes it: ours floats, and its probe sphere
+            // found a platform under its rim and lifted it on top. Ground higher than the ride height off to the side (a step's edge, a
+            // platform's) lifts it only when it walks toward it; otherwise the legs hold the weight and the capsule takes the push
+            const float Hx = float(H.m_Point.x - P.x), Hz = float(H.m_Point.z - P.z);
+            const bool bEdge = Ride - Dist > 0.05f && Hx * Hx + Hz * Hz > 0.25f * Rp * Rp;
+            const bool bToward = Move.m_X * Hx + Move.m_Z * Hz > 0;
+            const float Smax = (bEdge && !bToward) ? m * g : C.m_MaxSupport * m * g;
+            const float S = std::clamp(m * g + k * (Ride - Dist) - c * (V.y - Vg.y), 0.0f, Smax);
             Force.y += S; C.m_SupportForce = S;
             if (bJump && !C.m_bJumpHeld)
             {
@@ -227,13 +236,19 @@ namespace xlioncore::physics
         const bool bInput = Move.m_X * Move.m_X + Move.m_Z * Move.m_Z > 1e-6f;
         float Amax = bInput ? C.m_MaxAcceleration : C.m_BrakingDeceleration;
         if (!C.m_bGrounded) Amax *= C.m_AirControl;
-        xmath::fvec3 A = Dv * (1.0f / Dt);
+        xmath::fvec3 A = Dv * std::min(C.m_DriveGain, 1.0f / Dt);
         if (const float An = A.Length(); An > Amax) A = A * (Amax / An);
         xmath::fvec3 Fh = A * m;
         if (const float Fn = Fh.Length(), Cap = C.m_MaxPushForce * m * g; Fn > Cap) Fh = Fh * (Cap / Fn);
         if (!C.m_bGrounded && !bInput) Fh = xmath::fvec3(0, 0, 0);     // (in the air with no input: it flies)
         if (C.m_bSliding) Fh = xmath::fvec3(0, 0, 0);                  // (on a too-steep slope: no control - it slides; legs do not push into it)
         Force.x += Fh.m_X; Force.z += Fh.m_Z;
+        if (C.m_bGrounded)
+        {   // the slope's pull: the legs hold it up (a vertical spring), the ground's tilt still pulls it downhill, m g sin cos, as the reference
+            // capsule resting on the ramp: up a ramp it slows, down it speeds up (the soft drive balances it)
+            const b3Vec3 N = H.m_Normal;
+            Force.x += m * g * N.y * N.x; Force.z += m * g * N.y * N.z;
+        }
 
         if (Force.x != 0 || Force.y != 0 || Force.z != 0) b3Body_ApplyForceToCenter(Body, Force, true);
         if (C.m_bGrounded && bGroundDynamic)                         // (two-way: what holds it up and pushes it presses on the ground body)

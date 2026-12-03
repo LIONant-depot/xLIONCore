@@ -265,6 +265,16 @@ namespace xlioncore::physics
             for (int i = 0; i < nC; ++i)
                 if (Cd[i].manifoldCount > 0 && Cd[i].manifolds[0].pointCount > 0) { Fh = xmath::fvec3(0, 0, 0); break; }
         }
+        if (!bInput && C.m_bGrounded)       // (standing, shoved by a moving body - a platform, a crate, a pendulum: the feet give, it does not brace
+        {                                   // against it - braced, the platform's edge rode the capsule's round bottom up on top of it, job 640)
+            b3ContactData Cd[8]; const int nC = b3Body_GetContactData(Body, Cd, 8);
+            for (int i = 0; i < nC; ++i)
+            {
+                const b3ShapeId Other = B3_ID_EQUALS(b3Shape_GetBody(Cd[i].shapeIdA), Body) ? Cd[i].shapeIdB : Cd[i].shapeIdA;
+                if (B3_ID_EQUALS(Other, H.m_Shape) || Cd[i].manifoldCount == 0 || Cd[i].manifolds[0].pointCount == 0) continue;
+                if (b3Body_GetType(b3Shape_GetBody(Other)) != b3_staticBody) { Fh = xmath::fvec3(0, 0, 0); break; }
+            }
+        }
         if (C.m_bSliding) Fh = xmath::fvec3(0, 0, 0);                  // (on a too-steep slope: no control - it slides; legs do not push into it)
         Force.x += Fh.m_X; Force.z += Fh.m_Z;
         if (C.m_bGrounded)

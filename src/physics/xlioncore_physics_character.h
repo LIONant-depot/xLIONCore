@@ -43,6 +43,7 @@ namespace xlioncore::physics
         float   m_MaxSupport        = 3.0f;     // x m g
         float   m_SlopeLimit        = 45.0f;    // deg
         float   m_JumpSpeed         = 4.0f;     // m/s
+        float   m_AirDrag           = 0.7f;     // m2: drag coefficient x frontal area (a standing person ~0.7; 0 = none)
 
         // runtime (read only)
         bool                    m_bGrounded       = false;
@@ -57,7 +58,9 @@ namespace xlioncore::physics
         float                   m_SupportForce    = 0;          // N
         float                   m_JumpTimer       = 0;
         bool                    m_bJumpHeld       = false;
-        bool                    m_bJumpRequest    = false;      // a scripted jump (Player off): jumps once when grounded, then clears
+        bool                    m_bJumpRequest    = false;
+        bool                    m_bSliding        = false;      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
+        xmath::fvec3            m_TakeoffVelocity {0, 0, 0};    // the ground's velocity when it left it: air control is relative to it (a jump off a moving platform keeps its speed)      // a scripted jump (Player off): jumps once when grounded, then clears
         bool                    m_bLocked         = false;
 
         XPROPERTY_DEF
@@ -76,9 +79,11 @@ namespace xlioncore::physics
         , obj_member<"MaxSupport", &character_controller::m_MaxSupport, member_help<"x its weight: the most the ground spring pushes (a hard landing compresses it)">>
         , obj_member<"SlopeLimit", &character_controller::m_SlopeLimit, member_help<"Degrees: steeper ground is not ground (no support, no walking: it slides)">>
         , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground">>
+        , obj_member<"AirDrag", &character_controller::m_AirDrag, member_help<"Air resistance: drag coefficient x frontal area in m2 (a standing person ~0.7, a skydiver spread ~1.0, 0 = none); force = 0.5 x 1.225 x AirDrag x speed squared, so a 70 kg body falls no faster than ~40 m/s">>
         , obj_member<"Jump", &character_controller::m_bJumpRequest, member_flags<flags::DONT_SAVE>, member_help<"Set it to jump once (Player off: a script's Space): it jumps when grounded, then clears">>
         , obj_member<"Airborne", +[](character_controller& O, bool bRead, bool& V) { if (bRead) V = !O.m_bGrounded; }, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Not on walkable ground (jumping, falling, on a too-steep slope): for the animation's jump and fall">>
         , obj_member<"Grounded", &character_controller::m_bGrounded, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"Sliding", &character_controller::m_bSliding, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"On ground steeper than SlopeLimit: no support and no control - it slides (the animation should not walk into it)">>
         , obj_member<"Velocity", &character_controller::m_Velocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"GroundVelocity", &character_controller::m_GroundVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground body's velocity under it (a moving platform)">>
         , obj_member<"GroundNormal", &character_controller::m_GroundNormal, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
@@ -97,13 +102,14 @@ namespace xlioncore::physics
         struct ground_hit
         {
             b3ShapeId m_Shape = b3_nullShapeId; b3Pos m_Point{}; b3Vec3 m_Normal{}; float m_Fraction = 1; b3BodyId m_Self = b3_nullBodyId;
-            b3BodyId m_Skip[32]; int m_nSkip = 0;          // (the bodies a filter joint keeps off it: its own ragdoll - RagdollIgnoreEntity)
+            b3BodyId m_Skip[32]; int m_nSkip = 0; bool m_bSphere = false;          // (the bodies a filter joint keeps off it: its own ragdoll - RagdollIgnoreEntity)
         };
         inline float CharacterRay(b3ShapeId Shape, b3Pos Point, b3Vec3 Normal, float Fraction, uint64_t, int, int, void* pContext)
         {
             auto& H = *static_cast<ground_hit*>(pContext);
             const b3BodyId B = b3Shape_GetBody(Shape);
             if (B3_ID_EQUALS(B, H.m_Self) || b3Shape_IsSensor(Shape)) return -1;     // (itself; a sensor: go on)
+            if (H.m_bSphere && Fraction <= 0) return -1;            // (a wall the probe sphere already touches is not ground)
             for (int i = 0; i < H.m_nSkip; ++i) if (B3_ID_EQUALS(B, H.m_Skip[i])) return -1;      // (its own ragdoll's legs are not ground)
             H.m_Shape = Shape; H.m_Point = Point; H.m_Normal = Normal; H.m_Fraction = Fraction;
             return Fraction;
@@ -136,7 +142,7 @@ namespace xlioncore::physics
 
         // the capsule's bottom below the body's origin (the body stays upright): the lowest point of its shapes
         // and the ray starts at the capsule's middle (the origin may be at the feet, on the ground: a ray from there sees nothing)
-        float Bottom = 1e9f, Top = -1e9f;
+        float Bottom = 1e9f, Top = -1e9f, Radius = 0;
         {
             b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
             for (int i = 0; i < n; ++i)
@@ -144,6 +150,7 @@ namespace xlioncore::physics
                 {
                     const auto Cp = b3Shape_GetCapsule(Sh[i]);
                     Bottom = std::min(Bottom, std::min(Cp.center1.y, Cp.center2.y) - Cp.radius); Top = std::max(Top, std::max(Cp.center1.y, Cp.center2.y) + Cp.radius);
+                    Radius = std::max(Radius, Cp.radius);
                 }
             if (Bottom > Top) { Bottom = 0; Top = 0; }               // (no capsule: the origin is the bottom)
         }
@@ -164,14 +171,22 @@ namespace xlioncore::physics
         }
         b3ShapeId Own[1]; b3QueryFilter F = b3DefaultQueryFilter();
         if (b3Body_GetShapes(Body, Own, 1) == 1) { const b3Filter Sf = b3Shape_GetFilter(Own[0]); F.categoryBits = Sf.categoryBits; F.maskBits = Sf.maskBits; }
-        const float Reach = Ride + C.m_ProbeLength;
-        b3World_CastRay(b3Body_GetWorld(Body), P, b3Vec3{ 0, -Reach, 0 }, F, details::CharacterRay, &H);
+        // the ground probe: a sphere of 0.9 x the capsule's radius swept down from its middle (the reference controller's SphereCast): a ray
+        // fell off a ledge while the capsule's rim was still over it, and missed a step's edge; the hit's normal is the ground's
+        const float Reach = Ride + C.m_ProbeLength, Rp = 0.9f * Radius, Sweep = std::max(0.0f, Reach - Rp);
+        if (Rp > 0)
+        {
+            const b3Vec3 Zero{ 0, 0, 0 }; const b3ShapeProxy Probe{ &Zero, 1, Rp }; H.m_bSphere = true;
+            b3World_CastShape(b3Body_GetWorld(Body), P, &Probe, b3Vec3{ 0, -Sweep, 0 }, F, details::CharacterRay, &H);
+        }
+        else b3World_CastRay(b3Body_GetWorld(Body), P, b3Vec3{ 0, -Reach, 0 }, F, details::CharacterRay, &H);
 
         C.m_JumpTimer = std::max(0.0f, C.m_JumpTimer - Dt);
         const bool bHit = B3_IS_NON_NULL(H.m_Shape);
-        const float Dist = bHit ? H.m_Fraction * Reach : Reach;
+        const float Dist = bHit ? (Rp > 0 ? H.m_Fraction * Sweep + Rp : H.m_Fraction * Reach) : Reach;     // (from the probe's start down to the ground)
         const float CosLimit = std::cos(C.m_SlopeLimit * 0.017453293f);
         C.m_bGrounded = bHit && H.m_Normal.y >= CosLimit && C.m_JumpTimer <= 0;
+        C.m_bSliding = bHit && H.m_Normal.y < CosLimit && Dist < Ride + 0.05f;      // (touching ground too steep to stand on)
         C.m_GroundDistance = Dist - Mid;                               // (the ORIGIN's height over the ground: 0 when the origin is the feet and it stands)
         C.m_GroundNormal = bHit ? xmath::fvec3(H.m_Normal.x, H.m_Normal.y, H.m_Normal.z) : xmath::fvec3(0, 1, 0);
         const b3BodyId Ground = bHit ? b3Shape_GetBody(H.m_Shape) : b3_nullBodyId;
@@ -205,7 +220,9 @@ namespace xlioncore::physics
 
         // walking: the wanted velocity relative to the ground, reached at a capped acceleration, the feet's push capped
         C.m_WantedVelocity = xmath::fvec3(Move.m_X, 0, Move.m_Z);
-        const xmath::fvec3 Rel(V.x - C.m_GroundVelocity.m_X, 0, V.z - C.m_GroundVelocity.m_Z);
+        if (C.m_bGrounded) C.m_TakeoffVelocity = xmath::fvec3(C.m_GroundVelocity.m_X, 0, C.m_GroundVelocity.m_Z);
+        const xmath::fvec3 Base = C.m_bGrounded ? C.m_GroundVelocity : C.m_TakeoffVelocity;     // (in the air: relative to what it left)
+        const xmath::fvec3 Rel(V.x - Base.m_X, 0, V.z - Base.m_Z);
         const xmath::fvec3 Dv = C.m_WantedVelocity - Rel;
         const bool bInput = Move.m_X * Move.m_X + Move.m_Z * Move.m_Z > 1e-6f;
         float Amax = bInput ? C.m_MaxAcceleration : C.m_BrakingDeceleration;
@@ -215,11 +232,17 @@ namespace xlioncore::physics
         xmath::fvec3 Fh = A * m;
         if (const float Fn = Fh.Length(), Cap = C.m_MaxPushForce * m * g; Fn > Cap) Fh = Fh * (Cap / Fn);
         if (!C.m_bGrounded && !bInput) Fh = xmath::fvec3(0, 0, 0);     // (in the air with no input: it flies)
+        if (C.m_bSliding) Fh = xmath::fvec3(0, 0, 0);                  // (on a too-steep slope: no control - it slides; legs do not push into it)
         Force.x += Fh.m_X; Force.z += Fh.m_Z;
 
         if (Force.x != 0 || Force.y != 0 || Force.z != 0) b3Body_ApplyForceToCenter(Body, Force, true);
         if (C.m_bGrounded && bGroundDynamic)                         // (two-way: what holds it up and pushes it presses on the ground body)
             b3Body_ApplyForce(Ground, b3Vec3{ -Force.x, -Force.y, -Force.z }, H.m_Point, true);
+        if (const float Sp = std::sqrt(V.x * V.x + V.y * V.y + V.z * V.z); C.m_AirDrag > 0 && Sp > 0.01f)
+        {   // air resistance, quadratic in the speed through still air (it pushes on the air, not on the ground)
+            const float D = 0.5f * 1.225f * C.m_AirDrag * Sp;
+            b3Body_ApplyForceToCenter(Body, b3Vec3{ -D * V.x, -D * V.y, -D * V.z }, true);
+        }
     }
 }
 

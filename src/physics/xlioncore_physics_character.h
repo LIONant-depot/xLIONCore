@@ -57,6 +57,7 @@ namespace xlioncore::physics
         float                   m_SupportForce    = 0;          // N
         float                   m_JumpTimer       = 0;
         bool                    m_bJumpHeld       = false;
+        bool                    m_bJumpRequest    = false;      // a scripted jump (Player off): jumps once when grounded, then clears
         bool                    m_bLocked         = false;
 
         XPROPERTY_DEF
@@ -75,6 +76,8 @@ namespace xlioncore::physics
         , obj_member<"MaxSupport", &character_controller::m_MaxSupport, member_help<"x its weight: the most the ground spring pushes (a hard landing compresses it)">>
         , obj_member<"SlopeLimit", &character_controller::m_SlopeLimit, member_help<"Degrees: steeper ground is not ground (no support, no walking: it slides)">>
         , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground">>
+        , obj_member<"Jump", &character_controller::m_bJumpRequest, member_flags<flags::DONT_SAVE>, member_help<"Set it to jump once (Player off: a script's Space): it jumps when grounded, then clears">>
+        , obj_member<"Airborne", +[](character_controller& O, bool bRead, bool& V) { if (bRead) V = !O.m_bGrounded; }, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Not on walkable ground (jumping, falling, on a too-steep slope): for the animation's jump and fall">>
         , obj_member<"Grounded", &character_controller::m_bGrounded, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"Velocity", &character_controller::m_Velocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"GroundVelocity", &character_controller::m_GroundVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground body's velocity under it (a moving platform)">>

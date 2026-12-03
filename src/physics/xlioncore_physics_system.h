@@ -310,7 +310,9 @@ namespace xlioncore::physics
                     if (pLoco) pLoco->m_Move = Move;
                 }
                 else if (pLoco) Move = xmath::fvec3(pLoco->m_Move.m_X, 0, pLoco->m_Move.m_Z);
+                if (C.m_bJumpRequest) bJump = !C.m_bJumpHeld;           // (a script's jump: a press this step, released the next)
                 StepCharacter(C, Body.m_BodyId, Move, bJump, Dt);
+                if (C.m_bJumpRequest && C.m_JumpTimer > 0) C.m_bJumpRequest = false;     // (it jumped)
                 if (C.m_bPlayer)                                    // (the host's follow camera orbits the player's capsule, animation or not)
                 {
                     const b3Pos P = b3Body_GetPosition(Body.m_BodyId);

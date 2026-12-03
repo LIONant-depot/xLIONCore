@@ -101,12 +101,19 @@ namespace xlioncore::physics
         }
     }
 
+    inline constexpr std::uint64_t kCarrierCategoryBit = 1ull << 62;     // a CharacterController's capsule: never ground for feet (ws2's ground casts skip it)
+
     // One physics step of a character controller on its body (the physics system, before each step). Move: the wanted velocity on the
     // ground (world, horizontal) - the stick's or Locomotion's; Jump: the button this step.
     inline void StepCharacter(character_controller& C, b3BodyId Body, const xmath::fvec3& Move, bool bJump, float Dt) noexcept
     {
         if (B3_IS_NULL(Body) || Dt <= 0) return;
-        if (!C.m_bLocked) { b3MotionLocks L{}; L.angularX = L.angularY = L.angularZ = true; b3Body_SetMotionLocks(Body, L); C.m_bLocked = true; }
+        if (!C.m_bLocked)
+        {
+            b3MotionLocks L{}; L.angularX = L.angularY = L.angularZ = true; b3Body_SetMotionLocks(Body, L); C.m_bLocked = true;
+            b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
+            for (int i = 0; i < n; ++i) { b3Filter F = b3Shape_GetFilter(Sh[i]); F.categoryBits |= kCarrierCategoryBit; b3Shape_SetFilter(Sh[i], F, false); }
+        }
         const float m = b3Body_GetMass(Body), g = 9.81f;
         if (m <= 0) return;
 

@@ -40,6 +40,7 @@ namespace xlioncore::physics
         bool                    m_EnableMotor       = false;
         float                   m_MotorSpeed        = 0.0f;             // deg/s or m/s
         float                   m_MaxMotorTorque    = 100.0f;           // N m (N for prismatic; motor joint: also its max spring force/torque)
+        bool                    m_bPingPong         = false;            // revolute, prismatic with motor + limit: the motor turns back at each limit (a moving platform)
 
         b3JointId               m_JointId           = b3_nullJointId;  // runtime
         std::uint64_t           m_BuiltHash         = 0;                // the authored values the joint was made with
@@ -82,6 +83,7 @@ namespace xlioncore::physics
         , obj_member<"EnableMotor",      &physics_joint::m_EnableMotor>
         , obj_member<"MotorSpeed",       &physics_joint::m_MotorSpeed, member_help<"Degrees or meters per second">>
         , obj_member<"MaxMotorTorque",   &physics_joint::m_MaxMotorTorque, member_help<"N m (N for prismatic). Motor joint: its spring's maximum force and torque">>
+        , obj_member<"PingPong",         &physics_joint::m_bPingPong, member_help<"Revolute or prismatic with EnableMotor and EnableLimit: the motor turns back at each limit - a platform that goes back and forth by force (MaxMotorTorque caps it: a heavy load slows it)">>
         , obj_member<"JointIndex", +[](physics_joint& O, bool bRead, float& V) { if (bRead) V = static_cast<float>(O.m_JointId.index1); }, member_flags<flags::SHOW_READONLY>>
         )
     };

@@ -16,7 +16,7 @@ set(BOX3D_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 # f19f48a: b3SphericalJoint_SetDriveTarget, used by the clip tracker). (The pin started 2026-10-28: upstream main moved under a configured
 # tree and a fresh configure fetched new joints the tree's project did not list: LNK2019. 2026-11-23: the pin sat at 226ff7d after the drive
 # landed, so a fresh clone did not build.)
-set(XLION_BOX3D_TAG f19f48aeb6fa233b5cf662e5fe8bb808a26cc8ab)
+set(XLION_BOX3D_TAG 51d971ec619d7c469134efdde270f88310c278d9)
 set(XLION_BOX3D_DIR "${CMAKE_SOURCE_DIR}/dependencies/box3d")
 
 # An existing clone is used as it is: FetchContent never runs git on it. A changed GIT_REPOSITORY or GIT_TAG makes FetchContent re-clone,

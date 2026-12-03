@@ -1,0 +1,172 @@
+#ifndef XLIONCORE_PHYSICS_CHARACTER_H
+#define XLIONCORE_PHYSICS_CHARACTER_H
+#pragma once
+// CharacterController (2026-12-03, the player-controller gym, Tomas 17:10Z: "a player controller (W/A/S/D) + mouse using forces only to
+// move the capsule"): a DYNAMIC capsule moved by forces only - no teleport, no velocity set - so it stands on moving platforms, sinks
+// a platform by its weight, and pushes a crate only as hard as its feet can (two-way: xbox3d JointDriveTest TestKickBox).
+// Put it on a root body with a capsule collider and PhysicsDynamics (its mass). Every physics step:
+//  - ground: a ray down from the body's centre; the capsule floats RideGap above the ground on a spring (Unreal CharacterMovement's
+//    step-up and slope walking come from it): support = m g + k x - c v, k and c from SupportHertz / SupportDamping on the body's mass,
+//    capped at MaxSupport x m g, never pulling down; the opposite force goes into the ground body at the hit (a platform sinks by weight)
+//  - walking: the stick (the game's input, when Player) or Locomotion.Move is the wanted velocity RELATIVE TO THE GROUND (a moving
+//    platform carries it); the horizontal force reaches it at MaxAcceleration (BrakingDeceleration with no input), capped at
+//    MaxPushForce x m g (the feet's friction), its opposite into the ground body too
+//  - slopes steeper than SlopeLimit are not ground: no support, no walking - it slides as a body does
+//  - Jump: an upward impulse JumpSpeed x m when grounded
+// It writes Locomotion.Move (the animation walks where it goes) and reads back nothing from the animation.
+// The body's rotation is locked (a capsule that stays upright); facing is the animation's.
+#include "dependencies/xECSV2/src/xecs.h"
+#include "dependencies/xmath/source/xmath.h"
+#include "plugins/xscript_module.plugin/source/Runtime/xscript_registration.h"
+#include <box3d/box3d.h>
+
+namespace xlioncore::physics
+{
+    struct character_controller
+    {
+        constexpr static auto typedef_v = xecs::component::type::data
+        { .m_Guid  = xecs::component::type::guid{ "xlioncore::physics::character_controller" }
+        , .m_pName = "CharacterController"
+        };
+
+        bool    m_bPlayer           = true;     // the game's input drives it (WASD / stick, camera-relative; Shift runs; Space jumps); off: Locomotion.Move
+        float   m_WalkSpeed         = 1.4f;     // m/s at full stick
+        float   m_RunSpeed          = 3.5f;     // m/s with Run
+        float   m_MaxAcceleration   = 8.0f;     // m/s^2 toward the wanted velocity
+        float   m_BrakingDeceleration = 10.0f;  // m/s^2 to a stop with no input
+        float   m_AirControl        = 0.2f;     // the share of MaxAcceleration in the air
+        float   m_MaxPushForce      = 1.0f;     // x m g: the most the feet push sideways (friction): heavy crates and loads win
+        float   m_RideGap           = 0.10f;    // m: the capsule's bottom floats this high over the ground (the step it walks up)
+        float   m_ProbeLength       = 0.35f;    // m below the ride height the ray still finds ground (down a step, a slope)
+        float   m_SupportHertz      = 5.0f;     // the ground spring
+        float   m_SupportDamping    = 1.0f;
+        float   m_MaxSupport        = 3.0f;     // x m g
+        float   m_SlopeLimit        = 45.0f;    // deg
+        float   m_JumpSpeed         = 4.0f;     // m/s
+
+        // runtime (read only)
+        bool                    m_bGrounded       = false;
+        xmath::fvec3            m_Velocity        {0, 0, 0};    // world
+        xmath::fvec3            m_GroundVelocity  {0, 0, 0};    // the ground body's velocity under the capsule (a moving platform)
+        xmath::fvec3            m_GroundNormal    {0, 1, 0};
+        xmath::fvec3            m_WantedVelocity  {0, 0, 0};    // relative to the ground
+        float                   m_GroundDistance  = 0;          // m from the capsule's bottom to the ground
+        float                   m_SupportForce    = 0;          // N
+        float                   m_JumpTimer       = 0;
+        bool                    m_bJumpHeld       = false;
+        bool                    m_bLocked         = false;
+
+        XPROPERTY_DEF
+        ( "CharacterController", character_controller
+        , obj_member<"Player", &character_controller::m_bPlayer, member_help<"The game's input drives it (WASD or the left stick, turned by the Play camera; Shift runs; Space jumps). Off: the entity's Locomotion.Move does">>
+        , obj_member<"WalkSpeed", &character_controller::m_WalkSpeed, member_help<"m/s at full stick">>
+        , obj_member<"RunSpeed", &character_controller::m_RunSpeed, member_help<"m/s with Run held">>
+        , obj_member<"MaxAcceleration", &character_controller::m_MaxAcceleration, member_help<"m/s^2 toward the wanted velocity (relative to the ground under it)">>
+        , obj_member<"BrakingDeceleration", &character_controller::m_BrakingDeceleration, member_help<"m/s^2 to a stop when there is no input">>
+        , obj_member<"AirControl", &character_controller::m_AirControl, member_help<"The share of MaxAcceleration it has in the air">>
+        , obj_member<"MaxPushForce", &character_controller::m_MaxPushForce, member_help<"x its weight: the most its feet push sideways (friction). A heavier crate, or a load, wins">>
+        , obj_member<"RideGap", &character_controller::m_RideGap, member_help<"m: the capsule's bottom floats this high over the ground on a spring - the step it walks up">>
+        , obj_member<"ProbeLength", &character_controller::m_ProbeLength, member_help<"m below the ride height the ground is still found (down a step, over a crest)">>
+        , obj_member<"SupportHertz", &character_controller::m_SupportHertz, member_help<"The ground spring's frequency on the body's mass">>
+        , obj_member<"SupportDamping", &character_controller::m_SupportDamping, member_help<"The ground spring's damping ratio (1: critical)">>
+        , obj_member<"MaxSupport", &character_controller::m_MaxSupport, member_help<"x its weight: the most the ground spring pushes (a hard landing compresses it)">>
+        , obj_member<"SlopeLimit", &character_controller::m_SlopeLimit, member_help<"Degrees: steeper ground is not ground (no support, no walking: it slides)">>
+        , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground">>
+        , obj_member<"Grounded", &character_controller::m_bGrounded, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"Velocity", &character_controller::m_Velocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"GroundVelocity", &character_controller::m_GroundVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground body's velocity under it (a moving platform)">>
+        , obj_member<"GroundNormal", &character_controller::m_GroundNormal, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"WantedVelocity", &character_controller::m_WantedVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Where it wants to go, relative to the ground">>
+        , obj_member<"GroundDistance", &character_controller::m_GroundDistance, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"SupportForce", &character_controller::m_SupportForce, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"N: what the ground spring pushes now (its weight on a platform)">>
+        )
+    };
+    XSCRIPT_REGISTER_COMPONENT(character_controller, "Physics", 51)
+
+    namespace details
+    {
+        struct ground_hit { b3ShapeId m_Shape = b3_nullShapeId; b3Pos m_Point{}; b3Vec3 m_Normal{}; float m_Fraction = 1; b3BodyId m_Self = b3_nullBodyId; };
+        inline float CharacterRay(b3ShapeId Shape, b3Pos Point, b3Vec3 Normal, float Fraction, uint64_t, int, int, void* pContext)
+        {
+            auto& H = *static_cast<ground_hit*>(pContext);
+            if (B3_ID_EQUALS(b3Shape_GetBody(Shape), H.m_Self) || b3Shape_IsSensor(Shape)) return -1;     // (itself; a sensor: go on)
+            H.m_Shape = Shape; H.m_Point = Point; H.m_Normal = Normal; H.m_Fraction = Fraction;
+            return Fraction;
+        }
+    }
+
+    // One physics step of a character controller on its body (the physics system, before each step). Move: the wanted velocity on the
+    // ground (world, horizontal) - the stick's or Locomotion's; Jump: the button this step.
+    inline void StepCharacter(character_controller& C, b3BodyId Body, const xmath::fvec3& Move, bool bJump, float Dt) noexcept
+    {
+        if (B3_IS_NULL(Body) || Dt <= 0) return;
+        if (!C.m_bLocked) { b3MotionLocks L{}; L.angularX = L.angularY = L.angularZ = true; b3Body_SetMotionLocks(Body, L); C.m_bLocked = true; }
+        const float m = b3Body_GetMass(Body), g = 9.81f;
+        if (m <= 0) return;
+
+        // the capsule's bottom below the body's origin (the body stays upright): the lowest point of its shapes
+        float Bottom = 0;
+        {
+            b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
+            for (int i = 0; i < n; ++i)
+                if (b3Shape_GetType(Sh[i]) == b3_capsuleShape) { const auto Cp = b3Shape_GetCapsule(Sh[i]); Bottom = std::min(Bottom, std::min(Cp.center1.y, Cp.center2.y) - Cp.radius); }
+        }
+        const b3Pos P = b3Body_GetPosition(Body);
+        const b3Vec3 V = b3Body_GetLinearVelocity(Body);
+        const float Ride = -Bottom + C.m_RideGap;                   // from the origin down to where the ground should be
+        details::ground_hit H; H.m_Self = Body;
+        b3ShapeId Own[1]; b3QueryFilter F = b3DefaultQueryFilter();
+        if (b3Body_GetShapes(Body, Own, 1) == 1) { const b3Filter Sf = b3Shape_GetFilter(Own[0]); F.categoryBits = Sf.categoryBits; F.maskBits = Sf.maskBits; }
+        const float Reach = Ride + C.m_ProbeLength;
+        b3World_CastRay(b3Body_GetWorld(Body), P, b3Vec3{ 0, -Reach, 0 }, F, details::CharacterRay, &H);
+
+        C.m_JumpTimer = std::max(0.0f, C.m_JumpTimer - Dt);
+        const bool bHit = B3_IS_NON_NULL(H.m_Shape);
+        const float Dist = bHit ? H.m_Fraction * Reach : Reach;
+        const float CosLimit = std::cos(C.m_SlopeLimit * 0.017453293f);
+        C.m_bGrounded = bHit && H.m_Normal.y >= CosLimit && C.m_JumpTimer <= 0;
+        C.m_GroundDistance = Dist + Bottom;
+        C.m_GroundNormal = bHit ? xmath::fvec3(H.m_Normal.x, H.m_Normal.y, H.m_Normal.z) : xmath::fvec3(0, 1, 0);
+        const b3BodyId Ground = bHit ? b3Shape_GetBody(H.m_Shape) : b3_nullBodyId;
+        const bool bGroundDynamic = bHit && b3Body_GetType(Ground) == b3_dynamicBody;
+        b3Vec3 Vg{ 0, 0, 0 };
+        if (bHit && b3Body_GetType(Ground) != b3_staticBody) Vg = b3Body_GetWorldPointVelocity(Ground, H.m_Point);
+        C.m_GroundVelocity = C.m_bGrounded ? xmath::fvec3(Vg.x, Vg.y, Vg.z) : xmath::fvec3(0, 0, 0);
+        C.m_Velocity = xmath::fvec3(V.x, V.y, V.z);
+
+        b3Vec3 Force{ 0, 0, 0 };
+        C.m_SupportForce = 0;
+        if (C.m_bGrounded)
+        {   // the ground spring: m g + k x - c v (relative to the ground), never pulling down, capped
+            const float w = 2.0f * 3.14159265f * C.m_SupportHertz, k = m * w * w, c = 2.0f * C.m_SupportDamping * m * w;
+            const float S = std::clamp(m * g + k * (Ride - Dist) - c * (V.y - Vg.y), 0.0f, C.m_MaxSupport * m * g);
+            Force.y += S; C.m_SupportForce = S;
+            if (bJump && !C.m_bJumpHeld)
+            {
+                b3Body_ApplyLinearImpulseToCenter(Body, b3Vec3{ 0, m * C.m_JumpSpeed, 0 }, true);
+                C.m_JumpTimer = 0.2f;                                // (off the spring while it leaves the ground)
+            }
+        }
+        C.m_bJumpHeld = bJump;
+
+        // walking: the wanted velocity relative to the ground, reached at a capped acceleration, the feet's push capped
+        C.m_WantedVelocity = xmath::fvec3(Move.m_X, 0, Move.m_Z);
+        const xmath::fvec3 Rel(V.x - C.m_GroundVelocity.m_X, 0, V.z - C.m_GroundVelocity.m_Z);
+        const xmath::fvec3 Dv = C.m_WantedVelocity - Rel;
+        const bool bInput = Move.m_X * Move.m_X + Move.m_Z * Move.m_Z > 1e-6f;
+        float Amax = bInput ? C.m_MaxAcceleration : C.m_BrakingDeceleration;
+        if (!C.m_bGrounded) Amax *= C.m_AirControl;
+        xmath::fvec3 A = Dv * (1.0f / Dt);
+        if (const float An = A.Length(); An > Amax) A = A * (Amax / An);
+        xmath::fvec3 Fh = A * m;
+        if (const float Fn = Fh.Length(), Cap = C.m_MaxPushForce * m * g; Fn > Cap) Fh = Fh * (Cap / Fn);
+        if (!C.m_bGrounded && !bInput) Fh = xmath::fvec3(0, 0, 0);     // (in the air with no input: it flies)
+        Force.x += Fh.m_X; Force.z += Fh.m_Z;
+
+        if (Force.x != 0 || Force.y != 0 || Force.z != 0) b3Body_ApplyForceToCenter(Body, Force, true);
+        if (C.m_bGrounded && bGroundDynamic)                         // (two-way: what holds it up and pushes it presses on the ground body)
+            b3Body_ApplyForce(Ground, b3Vec3{ -Force.x, -Force.y, -Force.z }, H.m_Point, true);
+    }
+}
+
+#endif

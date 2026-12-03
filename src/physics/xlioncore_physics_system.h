@@ -19,6 +19,7 @@
 #include "../transform/xlioncore_transform.h"
 #include "../tags/xlioncore_tags.h"
 #include "../game/xlioncore_game.h"
+#include "../transform/xlioncore_locomotion.h"
 #include "../resources/xlioncore_resources_api.h"
 #include "plugins/xgeom_static.plugin/source/xgeom_static.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_ragdoll_runtime.h"
@@ -287,6 +288,59 @@ namespace xlioncore::physics
         // Before every fixed step. Supported tracking (C86): the kinematic root is aimed at the animation's root again each step - TrackRagdoll
         // runs once a frame and gave it the velocity to reach the target in ONE fixed step, which it kept for every step of the frame: at 2-3
         // steps a frame (a Debug editor under 30 fps, or a busy PC) it overshot, and the error doubled each frame until the ragdoll exploded
+        // The character controllers (xlioncore_physics_character.h), right before each physics step: the player's stick or the entity's
+        // Locomotion.Move is the wanted velocity; the controller writes Locomotion.Move back so the animation walks where the body goes.
+        void StepCharacters(const game* pGame) noexcept
+        {
+            if (!pGame) return;
+            xecs::query::instance Q;
+            Q.m_Must.AddFromComponents<physics_body, character_controller>();
+            auto Set = Search(Q);
+            const auto& In = pGame->m_Input;
+            const float Dt = pGame->m_Time.m_FixedDeltaTime;
+            Foreach(Set, [&](const xecs::component::entity& Entity, physics_body& Body, character_controller& C, xlioncore::locomotion* pLoco) noexcept
+            {
+                if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId) || b3Body_GetType(Body.m_BodyId) != b3_dynamicBody) return;
+                xmath::fvec3 Move(0, 0, 0); bool bJump = false;
+                if (C.m_bPlayer)
+                {
+                    const float Sp = (In.m_Buttons & game::input::RUN) ? C.m_RunSpeed : C.m_WalkSpeed;
+                    Move = xmath::fvec3(In.m_MoveWorld[0], 0, In.m_MoveWorld[1]) * Sp;
+                    bJump = (In.m_Buttons & game::input::JUMP) != 0;
+                    if (pLoco) pLoco->m_Move = Move;
+                }
+                else if (pLoco) Move = xmath::fvec3(pLoco->m_Move.m_X, 0, pLoco->m_Move.m_Z);
+                StepCharacter(C, Body.m_BodyId, Move, bJump, Dt);
+            });
+        }
+
+        // PhysicsJoint.PingPong: a motor with limits turns back at each limit (moving platforms by force), before each physics step
+        void StepPingPong(void) noexcept
+        {
+            xecs::query::instance Q;
+            Q.m_Must.AddFromComponents<physics_joint>();
+            auto Set = Search(Q);
+            Foreach(Set, [&](const xecs::component::entity& Entity, physics_joint& J) noexcept
+            {
+                if (Entity.isZombie() || !J.m_bPingPong || !J.m_EnableMotor || !J.m_EnableLimit || !b3Joint_IsValid(J.m_JointId)) return;
+                const float Margin = 0.02f * std::max(1e-3f, J.m_UpperLimit - J.m_LowerLimit);
+                if (J.m_Kind == physics_joint::kind::PRISMATIC)
+                {
+                    const float X = b3PrismaticJoint_GetTranslation(J.m_JointId), S = b3PrismaticJoint_GetMotorSpeed(J.m_JointId);
+                    if (X >= J.m_UpperLimit - Margin && S > 0) b3PrismaticJoint_SetMotorSpeed(J.m_JointId, -S);
+                    else if (X <= J.m_LowerLimit + Margin && S < 0) b3PrismaticJoint_SetMotorSpeed(J.m_JointId, -S);
+                }
+                else if (J.m_Kind == physics_joint::kind::REVOLUTE)
+                {
+                    const float X = b3RevoluteJoint_GetAngle(J.m_JointId) * 57.29578f, S = b3RevoluteJoint_GetMotorSpeed(J.m_JointId);
+                    if (X >= J.m_UpperLimit - Margin && S > 0) b3RevoluteJoint_SetMotorSpeed(J.m_JointId, -S);
+                    else if (X <= J.m_LowerLimit + Margin && S < 0) b3RevoluteJoint_SetMotorSpeed(J.m_JointId, -S);
+                }
+                else return;
+                b3Joint_WakeBodies(J.m_JointId);
+            });
+        }
+
         void ApplySupport(float Dt) noexcept
         {
             for (auto& p : m_Ragdolls)
@@ -666,6 +720,8 @@ namespace xlioncore::physics
                 });
 
                 ApplyHits();
+                StepCharacters(pGame);
+                StepPingPong();
                 ApplySupport(pGame->m_Time.m_FixedDeltaTime);
                 for (auto& p : m_Ragdolls) p->RecordBeforeStep();
                 m_Backend.Step(pGame->m_Time.m_FixedDeltaTime);

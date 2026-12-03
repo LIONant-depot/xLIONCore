@@ -242,6 +242,12 @@ namespace xlioncore::physics
         xmath::fvec3 Fh = A * m;
         if (const float Fn = Fh.Length(), Cap = C.m_MaxPushForce * m * g; Fn > Cap) Fh = Fh * (Cap / Fn);
         if (!C.m_bGrounded && !bInput) Fh = xmath::fvec3(0, 0, 0);     // (in the air with no input: it flies)
+        if (!C.m_bGrounded && bInput)        // (the reference's m_bBodyIsColliding: in the air against a wall or a ledge, no push - it does not climb it)
+        {
+            b3ContactData Cd[8]; const int nC = b3Body_GetContactData(Body, Cd, 8);
+            for (int i = 0; i < nC; ++i)
+                if (Cd[i].manifoldCount > 0 && Cd[i].manifolds[0].pointCount > 0) { Fh = xmath::fvec3(0, 0, 0); break; }
+        }
         if (C.m_bSliding) Fh = xmath::fvec3(0, 0, 0);                  // (on a too-steep slope: no control - it slides; legs do not push into it)
         Force.x += Fh.m_X; Force.z += Fh.m_Z;
         if (C.m_bGrounded)

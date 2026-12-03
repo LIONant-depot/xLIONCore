@@ -230,7 +230,10 @@ namespace xlioncore::physics
             const bool bEdge = Ride - Dist > 0.05f && Hx * Hx + Hz * Hz > 0.25f * Rp * Rp;
             const bool bToward = Move.m_X * Hx + Move.m_Z * Hz > 0;
             const float Smax = (bEdge && !bToward) ? m * g : C.m_MaxSupport * m * g;
-            const float S = std::clamp(m * g + k * (Ride - Dist) - c * (V.y - Vg.y), 0.0f, Smax);
+            // (no overshoot: rising, it may move up no faster than it could coast up to the ride height against gravity - a 30 cm step
+            // overshot by 17 cm, job 632; standing or sinking this never binds)
+            const float Vup = std::sqrt(2.0f * g * std::max(0.0f, Ride - Dist)), Sv = m * g + m * (Vup - (V.y - Vg.y)) / Dt;
+            const float S = std::clamp(std::min(m * g + k * (Ride - Dist) - c * (V.y - Vg.y), Sv), 0.0f, Smax);
             Force.y += S; C.m_SupportForce = S;
             if (bJump && !C.m_bJumpHeld)
             {

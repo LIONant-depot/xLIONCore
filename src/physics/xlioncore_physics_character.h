@@ -81,7 +81,7 @@ namespace xlioncore::physics
         float                   m_TurnAngle       = 0;          // deg: from the way it last moved to the way it is asked to go (atan2 of cross.y, dot)
         xmath::fvec3            m_LastHeading     {0, 0, 1};
         float                   m_PredictError10  = 0;          // m: how far (horizontally) it is now from where Predict10 said, 1.0 s ago (read only: the plan's own check)
-        std::array<xmath::fvec4, 10> m_PredRing{};              // (runtime) Predict10 every 0.1 s (w: seconds left until it is due)
+        float                   m_PredX[10] = {}, m_PredZ[10] = {}, m_PredDue[10] = {};    // (runtime) Predict10 every 0.1 s, and the seconds until each is due
         int                     m_PredRingNext    = 0;
         float                   m_PredRingClock   = 0;    // (runtime) the way it last moved (over 0.3 m/s)
         float                   m_BodyMass        = 0;          // kg: the body's mass as the solver has it (read only)          // N: the feet's horizontal push this step (read only)      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
@@ -434,10 +434,14 @@ namespace xlioncore::physics
                 }
             }
             // the plan's own check: Predict10 kept every 0.1 s; when one comes due, how far it is from it now
-            for (auto& R : C.m_PredRing)
-                if (R.m_W > 0 && (R.m_W -= Dt) <= 0) C.m_PredictError10 = std::sqrt((R.m_X - float(O.x)) * (R.m_X - float(O.x)) + (R.m_Z - float(O.z)) * (R.m_Z - float(O.z)));
+            for (int r = 0; r < 10; ++r)
+                if (C.m_PredDue[r] > 0 && (C.m_PredDue[r] -= Dt) <= 0)
+                    C.m_PredictError10 = std::sqrt((C.m_PredX[r] - float(O.x)) * (C.m_PredX[r] - float(O.x)) + (C.m_PredZ[r] - float(O.z)) * (C.m_PredZ[r] - float(O.z)));
             if ((C.m_PredRingClock += Dt) >= 0.1f)
-            { C.m_PredRingClock = 0; C.m_PredRing[C.m_PredRingNext] = xmath::fvec4(C.m_Predict10.m_X, C.m_Predict10.m_Y, C.m_Predict10.m_Z, 1.0f); C.m_PredRingNext = (C.m_PredRingNext + 1) % 10; }
+            {
+                C.m_PredRingClock = 0; const int r = C.m_PredRingNext; C.m_PredRingNext = (r + 1) % 10;
+                C.m_PredX[r] = C.m_Predict10.m_X; C.m_PredZ[r] = C.m_Predict10.m_Z; C.m_PredDue[r] = 1.0f;
+            }
             // the turn asked for: from the way it last moved (kept while it stands, so a turn in place shows) to the stick's way
             const float Hv = std::sqrt(Vr.m_X * Vr.m_X + Vr.m_Z * Vr.m_Z), Hn = std::sqrt((V.x - Bv.m_X) * (V.x - Bv.m_X) + (V.z - Bv.m_Z) * (V.z - Bv.m_Z));
             (void)Hv;

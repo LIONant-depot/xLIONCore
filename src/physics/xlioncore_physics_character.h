@@ -146,7 +146,10 @@ namespace xlioncore::physics
         if (B3_IS_NULL(Body) || Dt <= 0) return;
         if (!C.m_bLocked)
         {
+            // (Box3D recomputes the mass from the shapes' density here: keep the authored one - the 80 kg capsule was 424 kg, job 668)
+            const b3MassData Md = b3Body_GetMassData(Body);
             b3MotionLocks L{}; L.angularX = L.angularY = L.angularZ = true; b3Body_SetMotionLocks(Body, L); C.m_bLocked = true;
+            b3Body_SetMassData(Body, Md);
             b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
             for (int i = 0; i < n; ++i) { b3Filter F = b3Shape_GetFilter(Sh[i]); F.categoryBits = kCarrierCategoryBit; b3Shape_SetFilter(Sh[i], F, false); }
         }

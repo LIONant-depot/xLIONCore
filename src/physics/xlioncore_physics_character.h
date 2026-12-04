@@ -435,7 +435,7 @@ namespace xlioncore::physics
             }
             // the plan's own check: Predict10 kept every 0.1 s; when one comes due, how far it is from it now
             for (int r = 0; r < 10; ++r)
-                if (C.m_PredDue[r] > 0 && (C.m_PredDue[r] -= Dt) <= 0)
+                if (C.m_PredDue[r] > 0 && (C.m_PredDue[r] -= Dt) <= 0.5f * Dt)     // (half a step early: 1.0 - 60 x (1/60) rounds to +2e-5 and the slot was rewritten before it ever came due)
                     C.m_PredictError10 = std::sqrt((C.m_PredX[r] - float(O.x)) * (C.m_PredX[r] - float(O.x)) + (C.m_PredZ[r] - float(O.z)) * (C.m_PredZ[r] - float(O.z)));
             if ((C.m_PredRingClock += Dt) >= 0.1f)
             {

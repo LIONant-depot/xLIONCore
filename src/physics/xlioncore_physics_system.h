@@ -307,6 +307,7 @@ namespace xlioncore::physics
                     const float Sp = (In.m_Buttons & game::input::RUN) ? C.m_RunSpeed : C.m_WalkSpeed;
                     Move = xmath::fvec3(In.m_MoveWorld[0], 0, In.m_MoveWorld[1]) * Sp;
                     bJump = (In.m_Buttons & game::input::JUMP) != 0;
+                    C.m_bCrouch = (In.m_Buttons & game::input::CROUCH) != 0;
                     if (pLoco) pLoco->m_Move = Move;
                 }
                 else if (pLoco) Move = xmath::fvec3(pLoco->m_Move.m_X, 0, pLoco->m_Move.m_Z);

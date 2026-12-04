@@ -184,7 +184,7 @@ namespace xlioncore
             float       m_MoveWorld[2] = {};        // the same, in the world's X and Z (turned by the host's camera)
             float       m_Look[2]    = {};          // right stick
             std::uint32_t m_Buttons  = 0;           // input::RUN, ...
-            static constexpr std::uint32_t RUN = 1u << 0, JUMP = 1u << 1, ACTION = 1u << 2;
+            static constexpr std::uint32_t RUN = 1u << 0, JUMP = 1u << 1, ACTION = 1u << 2, CROUCH = 1u << 3;
         };
         input m_Input;                              // (appended last: modules built before it keep the members above at their places)
         // Where the player's character is (world), written each frame by the animation of the stick-driven character (K4) - the host's follow camera

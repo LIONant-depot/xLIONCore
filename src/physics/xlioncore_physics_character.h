@@ -45,6 +45,8 @@ namespace xlioncore::physics
         float   m_MaxSupport        = 3.0f;     // x m g
         float   m_SlopeLimit        = 45.0f;    // deg
         float   m_JumpSpeed         = 4.0f;     // m/s
+        float   m_CrouchHeight      = 1.0f;     // m: the capsule's full height crouched (its bottom stays; Unreal's default 2 x 40 cm half height = 0.8 + radius)
+        float   m_CrouchSpeed       = 0.5f;     // x the walk speed while crouched (Unreal MaxWalkSpeedCrouched 50 %)
         float   m_AirDrag           = 0.7f;     // m2: drag coefficient x frontal area (a standing person ~0.7; 0 = none)
         float   m_ShoeGrip          = 1.7f;     // the feet's grip = the ground's friction x this (capped by MaxPushForce): 0.6 (a default floor) ~ 1 g, ice 0.05 ~ 0.09 g
         xmath::fvec3 m_Wind         {0, 0, 0};  // m/s: the air's velocity (AirDrag acts on the speed through the air)
@@ -64,6 +66,9 @@ namespace xlioncore::physics
         bool                    m_bJumpHeld       = false;
         bool                    m_bJumpRequest    = false;
         bool                    m_bSliding        = false;
+        bool                    m_bCrouch         = false;      // the request this step (the player's C / Ctrl, or a script's Crouch) - not saved
+        bool                    m_bCrouched       = false;      // (runtime) the capsule is short now
+        float                   m_StandTop        = 0;          // (runtime) the upper sphere centre's height when standing
         float                   m_PushForce       = 0;
         float                   m_BodyMass        = 0;          // kg: the body's mass as the solver has it (read only)          // N: the feet's horizontal push this step (read only)      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
         xmath::fvec3            m_TakeoffVelocity {0, 0, 0};    // the ground's velocity when it left it: air control is relative to it (a jump off a moving platform keeps its speed)      // a scripted jump (Player off): jumps once when grounded, then clears
@@ -86,6 +91,10 @@ namespace xlioncore::physics
         , obj_member<"SlopeLimit", &character_controller::m_SlopeLimit, member_help<"Degrees: steeper ground is not ground (no support, no walking: it slides)">>
         , obj_member<"DriveGain", &character_controller::m_DriveGain, member_help<"1/s: the push per m/s short of the wanted speed (a soft drive). Up a slope the drive balances the slope's pull short of the wanted speed: it slows (10 deg ~ -0.3 m/s, 40 deg ~ -0.8 m/s at 6), and speeds up going down. Higher = stiffer">>
         , obj_member<"MaxStepHeight", &character_controller::m_MaxStepHeight, member_help<"m: the tallest step it walks up onto (Unreal 45 cm). Anything taller - a crate, a ledge - is a wall it pushes or stops at">>
+        , obj_member<"CrouchHeight", &character_controller::m_CrouchHeight, member_help<"m: the capsule's full height while crouched (its bottom stays where it is). It stands back up only when there is room overhead">>
+        , obj_member<"CrouchSpeed", &character_controller::m_CrouchSpeed, member_help<"x WalkSpeed while crouched (Unreal: 50 %)">>
+        , obj_member<"Crouch", &character_controller::m_bCrouch, member_flags<flags::DONT_SAVE>, member_help<"Crouch (a script's request; the player's is C or Ctrl). Off: it stands when there is room">>
+        , obj_member<"Crouched", &character_controller::m_bCrouched, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The capsule is crouched now (it may stay crouched under a low ceiling after Crouch is let go)">>
         , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground">>
         , obj_member<"ShoeGrip", &character_controller::m_ShoeGrip, member_help<"The feet's grip: the most they push sideways is the ground's friction x ShoeGrip x the weight on them (and never more than MaxPushForce). A default floor (friction 0.6) gives about 1 g; ice (0.05) about 0.09 g - it skates and stops late">>
         , obj_member<"Wind", &character_controller::m_Wind, member_help<"m/s: the air's velocity where it stands - AirDrag pushes it with the wind (a gust on a beam)">>
@@ -162,6 +171,30 @@ namespace xlioncore::physics
         }
         const float m = b3Body_GetMass(Body), g = 9.81f; C.m_BodyMass = m;
         if (m <= 0) return;
+
+        // crouch (the one gap against Unreal's CharacterMovementComponent): the capsule's upper sphere comes down so its full height is
+        // CrouchHeight, its bottom stays; standing back up waits for room overhead (a ray up the length it would grow, from its top)
+        {
+            b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
+            for (int i = 0; i < n; ++i)
+            {
+                if (b3Shape_GetType(Sh[i]) != b3_capsuleShape) continue;
+                b3Capsule Cp = b3Shape_GetCapsule(Sh[i]);
+                if (Cp.center2.y < Cp.center1.y) std::swap(Cp.center1, Cp.center2);
+                if (!C.m_bCrouched) C.m_StandTop = Cp.center2.y;
+                const float Low = std::max(Cp.center1.y, Cp.center1.y + C.m_CrouchHeight - 2 * Cp.radius);
+                if (C.m_bCrouch && !C.m_bCrouched && Low < C.m_StandTop - 0.01f)
+                {   Cp.center2.y = Low; b3Shape_SetCapsule(Sh[i], &Cp); C.m_bCrouched = true; }
+                else if (!C.m_bCrouch && C.m_bCrouched)
+                {
+                    const b3Pos O = b3Body_GetPosition(Body); details::ground_hit Up; Up.m_Self = Body;
+                    b3QueryFilter Fq = b3DefaultQueryFilter(); const b3Filter Sf = b3Shape_GetFilter(Sh[i]); Fq.categoryBits = Sf.categoryBits; Fq.maskBits = Sf.maskBits;
+                    b3World_CastRay(b3Body_GetWorld(Body), b3Pos{ O.x, O.y + Cp.center2.y + Cp.radius, O.z }, b3Vec3{ 0, C.m_StandTop - Cp.center2.y + 0.02f, 0 }, Fq, details::CharacterRay, &Up);
+                    if (B3_IS_NULL(Up.m_Shape)) { Cp.center2.y = C.m_StandTop; b3Shape_SetCapsule(Sh[i], &Cp); C.m_bCrouched = false; }
+                }
+                break;
+            }
+        }
 
         // the capsule's bottom below the body's origin (the body stays upright): the lowest point of its shapes
         // and the ray starts at the capsule's middle (the origin may be at the feet, on the ground: a ray from there sees nothing)
@@ -278,6 +311,7 @@ namespace xlioncore::physics
 
         // walking: the wanted velocity relative to the ground, reached at a capped acceleration, the feet's push capped
         C.m_WantedVelocity = xmath::fvec3(Move.m_X, 0, Move.m_Z);
+        if (const float Cs = C.m_CrouchSpeed * C.m_WalkSpeed, Wl = C.m_WantedVelocity.Length(); C.m_bCrouched && Wl > Cs) C.m_WantedVelocity = C.m_WantedVelocity * (Cs / Wl);     // (crouched: slower)
         if (C.m_bGrounded) C.m_TakeoffVelocity = xmath::fvec3(C.m_GroundVelocity.m_X, 0, C.m_GroundVelocity.m_Z);
         const xmath::fvec3 Base = C.m_bGrounded ? C.m_GroundVelocity : C.m_TakeoffVelocity;     // (in the air: relative to what it left)
         const xmath::fvec3 Rel(V.x - Base.m_X, 0, V.z - Base.m_Z);

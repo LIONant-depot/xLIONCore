@@ -46,6 +46,7 @@ namespace xlioncore::physics
         float                   m_ResumeSpeed       = 0.0f;             // (runtime: the motor speed after the pause)
         float                   m_BreakForce        = 0.0f;             // N: the joint breaks (is gone for the rest of Play) when its force passes this; 0 = never
         bool                    m_bBroken           = false;            // (runtime)
+        float                   m_Force             = 0.0f;             // (runtime: N the joint carried last step - the readout BreakForce is judged on)
         float                   m_Age               = 0.0f;             // (runtime: seconds since the joint was made - BreakForce waits 0.5 s, its first steps settle)
 
         b3JointId               m_JointId           = b3_nullJointId;  // runtime
@@ -91,6 +92,7 @@ namespace xlioncore::physics
         , obj_member<"MaxMotorTorque",   &physics_joint::m_MaxMotorTorque, member_help<"N m (N for prismatic). Motor joint: its spring's maximum force and torque">>
         , obj_member<"PingPongPause",    &physics_joint::m_PingPongPause, member_help<"PingPong: seconds it waits at each limit before turning back (a lift waiting for riders to board)">>
         , obj_member<"BreakForce",       &physics_joint::m_BreakForce, member_help<"N: the joint breaks when the force it carries passes this, and stays broken for the rest of Play (a platform that collapses under a weight). 0 = never">>
+        , obj_member<"Force",            &physics_joint::m_Force, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"N: the force the joint carried last step (what BreakForce is compared with)">>
         , obj_member<"Broken",           &physics_joint::m_bBroken, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"It broke (BreakForce) this Play">>
         , obj_member<"PingPong",         &physics_joint::m_bPingPong, member_help<"Revolute or prismatic with EnableMotor and EnableLimit: the motor turns back at each limit - a platform that goes back and forth by force (MaxMotorTorque caps it: a heavy load slows it)">>
         , obj_member<"JointIndex", +[](physics_joint& O, bool bRead, float& V) { if (bRead) V = static_cast<float>(O.m_JointId.index1); }, member_flags<flags::SHOW_READONLY>>

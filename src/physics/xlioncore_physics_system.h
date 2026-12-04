@@ -330,6 +330,8 @@ namespace xlioncore::physics
             Foreach(Set, [&](const xecs::component::entity& Entity, physics_joint& J) noexcept
             {
                 J.m_Age += Dt;
+                if (!Entity.isZombie() && B3_IS_NON_NULL(J.m_JointId) && b3Joint_IsValid(J.m_JointId))
+                { const b3Vec3 F = b3Joint_GetConstraintForce(J.m_JointId); J.m_Force = std::sqrt(F.x * F.x + F.y * F.y + F.z * F.z); }
                 if (!Entity.isZombie() && J.m_BreakForce > 0 && J.m_Age > 0.5f && B3_IS_NON_NULL(J.m_JointId) && b3Joint_IsValid(J.m_JointId))
                 {   // BreakForce: the force it carried last step past the limit - it is gone (SyncJoints leaves a broken joint unmade)
                     const b3Vec3 F = b3Joint_GetConstraintForce(J.m_JointId);

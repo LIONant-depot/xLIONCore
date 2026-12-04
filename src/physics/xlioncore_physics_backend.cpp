@@ -1,6 +1,7 @@
 #include "xlioncore_physics_backend.h"
 #include "xlioncore_physics_tasks.h"
 #include <cstring>
+#include <cstdlib>
 #include <array>
 #include <algorithm>
 
@@ -39,6 +40,9 @@ namespace xlioncore::physics
     {
         b3WorldDef WorldDef = b3DefaultWorldDef();
         tasks::Attach(WorldDef);        // the solver on this module's xscheduler workers (plan 13.5)
+        // joint mass conditioning (xbox3d d7a73b1, Unreal Chaos' MinParentMassRatio): XLION_JOINT_MASS_RATIO=10 for an A/B; off by default
+        // until a course says on (a hanging 300:1 chain stretched 33.9 cm, 1.6 at 10)
+        if (const char* e = std::getenv("XLION_JOINT_MASS_RATIO"); e && *e) WorldDef.jointMassRatio = float(std::atof(e));
         m_World = b3CreateWorld(&WorldDef);
     }
 

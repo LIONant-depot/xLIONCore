@@ -282,6 +282,14 @@ namespace xlioncore::physics
         // drive's tail stretched a run's stop to 0.53 m, job 638)
         // (soft only ALONG the wanted direction: sideways the feet hold the line hard - with the soft drive across too, a side gust on the beam
         // drifted it 0.5 m off, job 655)
+        // air resistance, quadratic in the speed through the air (Wind), worked out first: standing, the feet lean into it (the drive below
+        // counters it up to the grip) - countered a step late, a 30 m/s gust pushed it 0.14 m sideways on the beam, job 691
+        b3Vec3 Fd{ 0, 0, 0 };
+        {
+            const b3Vec3 Va{ V.x - C.m_Wind.m_X, V.y - C.m_Wind.m_Y, V.z - C.m_Wind.m_Z };
+            if (const float Sp = std::sqrt(Va.x * Va.x + Va.y * Va.y + Va.z * Va.z); C.m_AirDrag > 0 && Sp > 0.01f)
+            { const float D = 0.5f * 1.225f * C.m_AirDrag * Sp; Fd = b3Vec3{ -D * Va.x, -D * Va.y, -D * Va.z }; }
+        }
         xmath::fvec3 A = Dv * (1.0f / Dt);
         if (bInput)
         {
@@ -289,6 +297,7 @@ namespace xlioncore::physics
             const float Along = Dv.Dot(Wd);
             A = A - Wd * (Along / Dt) + Wd * (Along * std::min(C.m_DriveGain, 1.0f / Dt));
         }
+        if (C.m_bGrounded) A = A - xmath::fvec3(Fd.x, 0, Fd.z) * (1.0f / m);
         if (const float An = A.Length(); An > Amax) A = A * (Amax / An);
         xmath::fvec3 Fh = A * m;
         float Cap = C.m_MaxPushForce * m * g;
@@ -323,12 +332,7 @@ namespace xlioncore::physics
         if (Force.x != 0 || Force.y != 0 || Force.z != 0) b3Body_ApplyForceToCenter(Body, Force, true);
         if (C.m_bGrounded && bGroundDynamic)                         // (two-way: what holds it up and pushes it presses on the ground body)
             b3Body_ApplyForce(Ground, b3Vec3{ -Force.x, -Force.y, -Force.z }, H.m_Point, true);
-        const b3Vec3 Va{ V.x - C.m_Wind.m_X, V.y - C.m_Wind.m_Y, V.z - C.m_Wind.m_Z };     // (through the air)
-        if (const float Sp = std::sqrt(Va.x * Va.x + Va.y * Va.y + Va.z * Va.z); C.m_AirDrag > 0 && Sp > 0.01f)
-        {   // air resistance, quadratic in the speed through still air (it pushes on the air, not on the ground)
-            const float D = 0.5f * 1.225f * C.m_AirDrag * Sp;
-            b3Body_ApplyForceToCenter(Body, b3Vec3{ -D * Va.x, -D * Va.y, -D * Va.z }, true);
-        }
+        if (Fd.x != 0 || Fd.y != 0 || Fd.z != 0) b3Body_ApplyForceToCenter(Body, Fd, true);     // (air resistance: it pushes on the air, not on the ground)
     }
 }
 

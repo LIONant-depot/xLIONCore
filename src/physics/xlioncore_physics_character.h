@@ -38,6 +38,7 @@ namespace xlioncore::physics
         float   m_AirControl        = 0.2f;     // the share of MaxAcceleration in the air
         float   m_MaxPushForce      = 1.0f;     // x m g: the most the feet push sideways (friction): heavy crates and loads win
         float   m_RideGap           = 0.10f;    // m: the capsule's bottom floats this high over the ground (the step it walks up)
+        float   m_MaxStepHeight     = 0.40f;    // m: the tallest ground it steps onto (Unreal's MaxStepHeight 45 cm); taller is a wall
         float   m_ProbeLength       = 0.35f;    // m below the ride height the ray still finds ground (down a step, a slope)
         float   m_SupportHertz      = 5.0f;     // the ground spring
         float   m_SupportDamping    = 1.0f;
@@ -82,6 +83,7 @@ namespace xlioncore::physics
         , obj_member<"MaxSupport", &character_controller::m_MaxSupport, member_help<"x its weight: the most the ground spring pushes (a hard landing compresses it)">>
         , obj_member<"SlopeLimit", &character_controller::m_SlopeLimit, member_help<"Degrees: steeper ground is not ground (no support, no walking: it slides)">>
         , obj_member<"DriveGain", &character_controller::m_DriveGain, member_help<"1/s: the push per m/s short of the wanted speed (a soft drive). Up a slope the drive balances the slope's pull short of the wanted speed: it slows (10 deg ~ -0.3 m/s, 40 deg ~ -0.8 m/s at 6), and speeds up going down. Higher = stiffer">>
+        , obj_member<"MaxStepHeight", &character_controller::m_MaxStepHeight, member_help<"m: the tallest step it walks up onto (Unreal 45 cm). Anything taller - a crate, a ledge - is a wall it pushes or stops at">>
         , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground">>
         , obj_member<"ShoeGrip", &character_controller::m_ShoeGrip, member_help<"The feet's grip: the most they push sideways is the ground's friction x ShoeGrip x the weight on them (and never more than MaxPushForce). A default floor (friction 0.6) gives about 1 g; ice (0.05) about 0.09 g - it skates and stops late">>
         , obj_member<"Wind", &character_controller::m_Wind, member_help<"m/s: the air's velocity where it stands - AirDrag pushes it with the wind (a gust on a beam)">>
@@ -163,9 +165,13 @@ namespace xlioncore::physics
         }
         const float Mid = 0.5f * (Bottom + Top);
         const b3Pos O = b3Body_GetPosition(Body);
-        const b3Pos P{ O.x, O.y + Mid, O.z };
+        // the probe starts MaxStepHeight + its radius over the feet (never above the capsule's middle): anything taller than a step - a 50 cm
+        // crate, a wall's top edge - is never ground (the sphere already overlaps it at the start, and that is skipped). From the middle, the
+        // probe stepped the player onto a 200 kg crate's top edge while pushing it, and that ground's reaction pushed the crate along, job 661
+        const float Rp = 0.98f * Radius, Start = Rp > 0 ? std::min(Mid, Bottom - C.m_RideGap + C.m_MaxStepHeight + Rp) : Mid;
+        const b3Pos P{ O.x, O.y + Start, O.z };
         const b3Vec3 V = b3Body_GetLinearVelocity(Body);
-        const float Ride = Mid - Bottom + C.m_RideGap;              // from the ray's start down to where the ground should be
+        const float Ride = Start - Bottom + C.m_RideGap;              // from the ray's start down to where the ground should be
         details::ground_hit H; H.m_Self = Body;
         {
             b3JointId Js[64]; const int nJ = b3Body_GetJoints(Body, Js, 64);
@@ -180,7 +186,7 @@ namespace xlioncore::physics
         if (b3Body_GetShapes(Body, Own, 1) == 1) { const b3Filter Sf = b3Shape_GetFilter(Own[0]); F.categoryBits = Sf.categoryBits; F.maskBits = Sf.maskBits; }
         // the ground probe: a sphere of 0.98 x the capsule's radius swept down from its middle (the reference controller's SphereCast): a ray
         // fell off a ledge while the capsule's rim was still over it, and missed a step's edge; the hit's normal is the ground's
-        const float Reach = Ride + C.m_ProbeLength, Rp = 0.98f * Radius, Sweep = std::max(0.0f, Reach - Rp);
+        const float Reach = Ride + C.m_ProbeLength, Sweep = std::max(0.0f, Reach - Rp);
         if (Rp > 0)
         {
             const b3Vec3 Zero{ 0, 0, 0 }; const b3ShapeProxy Probe{ &Zero, 1, Rp }; H.m_bSphere = true;
@@ -206,7 +212,7 @@ namespace xlioncore::physics
         const float Dist = bHit ? (Rp > 0 ? float(P.y - H.m_Point.y) : H.m_Fraction * Reach) : Reach;
         C.m_bGrounded = bHit && H.m_Normal.y >= CosLimit && C.m_JumpTimer <= 0;
         C.m_bSliding = bHit && H.m_Normal.y < CosLimit && Dist < Ride + 0.05f;      // (touching ground too steep to stand on)
-        C.m_GroundDistance = Dist - Mid;                               // (the ORIGIN's height over the ground: 0 when the origin is the feet and it stands)
+        C.m_GroundDistance = Dist - Start;                               // (the ORIGIN's height over the ground: 0 when the origin is the feet and it stands)
         C.m_GroundNormal = bHit ? xmath::fvec3(H.m_Normal.x, H.m_Normal.y, H.m_Normal.z) : xmath::fvec3(0, 1, 0);
         const b3BodyId Ground = bHit ? b3Shape_GetBody(H.m_Shape) : b3_nullBodyId;
         const bool bGroundDynamic = bHit && b3Body_GetType(Ground) == b3_dynamicBody;

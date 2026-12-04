@@ -3,7 +3,6 @@
 // Components/systems announce via XSCRIPT_REGISTER_* in their headers; this TU walks the lists.
 #include <algorithm>
 #include <cfloat>
-#include <mutex>
 #include <vector>
 #include "xlioncore_physics_system.h"
 #include "xlioncore_physics_api.h"
@@ -89,29 +88,6 @@ void XScript_GetComponentDisplayInfo(xscript::pfn_component_display_visitor pVis
 
 namespace xlioncore::physics
 {
-    namespace
-    {   // (SetPlayerPosition: per game instance; ponytail: a short list, a few games at most)
-        struct player_pos { const void* m_pGame; float m_P[3]; bool m_bSet; };
-        std::mutex              s_PlayerMutex;
-        std::vector<player_pos> s_Player;
-        player_pos& PlayerSlot( const void* pGame ) { for (auto& E : s_Player) if (E.m_pGame == pGame) return E; return s_Player.emplace_back(player_pos{ pGame, { 0, 0, 0 }, false }); }
-    }
-    void SetPlayerPosition( const void* pGame, const float (&Position)[3] ) noexcept
-    {
-        std::scoped_lock L(s_PlayerMutex); auto& E = PlayerSlot(pGame);
-        E.m_P[0] = Position[0]; E.m_P[1] = Position[1]; E.m_P[2] = Position[2]; E.m_bSet = true;
-    }
-    bool GetPlayerPosition( const void* pGame, float (&Out)[3] ) noexcept
-    {
-        std::scoped_lock L(s_PlayerMutex);
-        for (const auto& E : s_Player) if (E.m_pGame == pGame && E.m_bSet) { Out[0] = E.m_P[0]; Out[1] = E.m_P[1]; Out[2] = E.m_P[2]; return true; }
-        return false;
-    }
-    void ClearPlayerPosition( const void* pGame ) noexcept
-    {
-        std::scoped_lock L(s_PlayerMutex); for (auto& E : s_Player) if (E.m_pGame == pGame) E.m_bSet = false;
-    }
-
     ray_hit CastRayClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation ) noexcept
     {
         ray_hit Out;

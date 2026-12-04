@@ -854,7 +854,10 @@ namespace xlioncore::physics
                     if (R.m_InP.size() != n) { R.m_InP.assign(n, xmath::fvec3(0, 0, 0)); R.m_InQ.assign(n, xmath::fquat::fromIdentity()); }
                     if (!R.m_Stream.empty() && R.m_Tick >= R.m_StreamFirst && R.m_Tick - R.m_StreamFirst < R.m_Stream.size())
                     {   const auto& O = R.m_Stream[std::size_t(R.m_Tick - R.m_StreamFirst)]; const auto& N = L[1];
-                        if (O.size() == n && N.size() == n && (O[0].m_P - N[0].m_P).Length() < 0.5f)
+                        static const float s_InMin = [] { const char* e = xanimation::Env("XLION_RAGDOLL_STREAM_INERT_MIN"); return e && *e ? float(std::atof(e)) : 0.0f; }();     // (item 171: only a real change - a clip switch moves a body > s_InMin m relative to the root; the small per-frame IK changes pass straight)
+            float Big = 0; if (O.size() == n && N.size() == n) for (std::size_t b = 1; b < n; ++b) Big = std::max(Big, ((O[b].m_P - O[0].m_P) - (N[b].m_P - N[0].m_P)).Length());
+            if (Big < s_InMin) {}
+            else if (O.size() == n && N.size() == n && (O[0].m_P - N[0].m_P).Length() < 0.5f)
                             for (std::size_t b = 1; b < n; ++b)     // (v2: relative to the root - the root takes the new list at once; v1 held the whole body back from the carried root and it fell 3 runs in 4)
                             {   R.m_InP[b] = (O[b].m_P - O[0].m_P) + R.m_InP[b] - (N[b].m_P - N[0].m_P);
                                 auto Q = (R.m_InQ[b] * O[b].m_Q) * N[b].m_Q.ConjugateCopy(); if (Q.m_W < 0) { Q.m_X = -Q.m_X; Q.m_Y = -Q.m_Y; Q.m_Z = -Q.m_Z; Q.m_W = -Q.m_W; }

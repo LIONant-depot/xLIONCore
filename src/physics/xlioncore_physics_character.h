@@ -46,7 +46,8 @@ namespace xlioncore::physics
         float   m_SlopeLimit        = 45.0f;    // deg
         float   m_JumpSpeed         = 4.0f;     // m/s
         float   m_CrouchHeight      = 1.0f;     // m: the capsule's full height crouched (its bottom stays; Unreal's default 2 x 40 cm half height = 0.8 + radius)
-        float   m_CrouchSpeed       = 0.5f;     // x the walk speed while crouched (Unreal MaxWalkSpeedCrouched 50 %)
+        float   m_CrouchSpeed       = 0.5f;
+        float   m_HitStagger        = 0.3f;     // s the feet do not drive after an Impulse (they re-plant: it staggers instead of stopping dead)     // x the walk speed while crouched (Unreal MaxWalkSpeedCrouched 50 %)
         float   m_AirDrag           = 0.7f;     // m2: drag coefficient x frontal area (a standing person ~0.7; 0 = none)
         float   m_ShoeGrip          = 1.7f;     // the feet's grip = the ground's friction x this (capped by MaxPushForce): 0.6 (a default floor) ~ 1 g, ice 0.05 ~ 0.09 g
         xmath::fvec3 m_Wind         {0, 0, 0};  // m/s: the air's velocity (AirDrag acts on the speed through the air)
@@ -66,6 +67,8 @@ namespace xlioncore::physics
         bool                    m_bJumpHeld       = false;
         bool                    m_bJumpRequest    = false;
         bool                    m_bSliding        = false;
+        xmath::fvec3            m_Impulse         {0, 0, 0};    // N s, world: a hit to take this step (a script's or the ragdoll's; cleared once applied) - not saved
+        float                   m_StaggerLeft     = 0;          // (runtime) s of HitStagger left
         bool                    m_bCrouch         = false;      // the request this step (the player's C / Ctrl, or a script's Crouch) - not saved
         bool                    m_bCrouched       = false;      // (runtime) the capsule is short now
         float                   m_StandTop        = 0;          // (runtime) the upper sphere centre's height when standing
@@ -93,6 +96,8 @@ namespace xlioncore::physics
         , obj_member<"MaxStepHeight", &character_controller::m_MaxStepHeight, member_help<"m: the tallest step it walks up onto (Unreal 45 cm). Anything taller - a crate, a ledge - is a wall it pushes or stops at">>
         , obj_member<"CrouchHeight", &character_controller::m_CrouchHeight, member_help<"m: the capsule's full height while crouched (its bottom stays where it is). It stands back up only when there is room overhead">>
         , obj_member<"CrouchSpeed", &character_controller::m_CrouchSpeed, member_help<"x WalkSpeed while crouched (Unreal: 50 %)">>
+        , obj_member<"Impulse", &character_controller::m_Impulse, member_flags<flags::DONT_SAVE>, member_help<"N s, world: a hit for the capsule to take (e.g. a share of what the ragdoll took from a projectile). Applied once at the next physics step, then cleared; the feet then stop driving for HitStagger seconds">>
+        , obj_member<"HitStagger", &character_controller::m_HitStagger, member_help<"s the feet stop driving after an Impulse (they re-plant): it staggers instead of braking the hit away at once">>
         , obj_member<"Crouch", &character_controller::m_bCrouch, member_flags<flags::DONT_SAVE>, member_help<"Crouch (a script's request; the player's is C or Ctrl). Off: it stands when there is room">>
         , obj_member<"Crouched", &character_controller::m_bCrouched, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The capsule is crouched now (it may stay crouched under a low ceiling after Crouch is let go)">>
         , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground">>
@@ -171,6 +176,12 @@ namespace xlioncore::physics
         }
         const float m = b3Body_GetMass(Body), g = 9.81f; C.m_BodyMass = m;
         if (m <= 0) return;
+        if (C.m_Impulse.m_X != 0 || C.m_Impulse.m_Y != 0 || C.m_Impulse.m_Z != 0)
+        {   // a hit (Impulse): taken at once, then the feet re-plant for HitStagger seconds before they drive again
+            b3Body_ApplyLinearImpulseToCenter(Body, b3Vec3{ C.m_Impulse.m_X, C.m_Impulse.m_Y, C.m_Impulse.m_Z }, true);
+            C.m_Impulse = xmath::fvec3(0, 0, 0); C.m_StaggerLeft = C.m_HitStagger;
+        }
+        C.m_StaggerLeft = std::max(0.0f, C.m_StaggerLeft - Dt);
 
         // crouch (the one gap against Unreal's CharacterMovementComponent): the capsule's upper sphere comes down so its full height is
         // CrouchHeight, its bottom stays; standing back up waits for room overhead (a ray up the length it would grow, from its top)
@@ -361,7 +372,7 @@ namespace xlioncore::physics
                 if (b3Body_GetType(b3Shape_GetBody(Other)) != b3_staticBody) { Fh = xmath::fvec3(0, 0, 0); break; }
             }
         }
-        if (C.m_bSliding) Fh = xmath::fvec3(0, 0, 0);                  // (on a too-steep slope: no control - it slides; legs do not push into it)
+        if (C.m_bSliding || C.m_StaggerLeft > 0) Fh = xmath::fvec3(0, 0, 0);     // (sliding; or staggering after a hit)                  // (on a too-steep slope: no control - it slides; legs do not push into it)
         Force.x += Fh.m_X; Force.z += Fh.m_Z; C.m_PushForce = Fh.Length();
         if (C.m_bGrounded)
         {   // the slope's pull: the legs hold it up (a vertical spring), the ground's tilt still pulls it downhill, m g sin cos, as the reference

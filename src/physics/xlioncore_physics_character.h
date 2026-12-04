@@ -64,7 +64,8 @@ namespace xlioncore::physics
         bool                    m_bJumpHeld       = false;
         bool                    m_bJumpRequest    = false;
         bool                    m_bSliding        = false;
-        float                   m_PushForce       = 0;          // N: the feet's horizontal push this step (read only)      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
+        float                   m_PushForce       = 0;
+        float                   m_BodyMass        = 0;          // kg: the body's mass as the solver has it (read only)          // N: the feet's horizontal push this step (read only)      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
         xmath::fvec3            m_TakeoffVelocity {0, 0, 0};    // the ground's velocity when it left it: air control is relative to it (a jump off a moving platform keeps its speed)      // a scripted jump (Player off): jumps once when grounded, then clears
         bool                    m_bLocked         = false;
 
@@ -94,6 +95,7 @@ namespace xlioncore::physics
         , obj_member<"TakeoffVelocity", &character_controller::m_TakeoffVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground's velocity when it last stood on it: in the air the controls are relative to it (a jump off a moving platform keeps its speed)">>
         , obj_member<"Grounded", &character_controller::m_bGrounded, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"PushForce", &character_controller::m_PushForce, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"N: the feet's horizontal push this step (at most the grip: MaxPushForce, the ground's friction x ShoeGrip x the weight)">>
+        , obj_member<"BodyMass", &character_controller::m_BodyMass, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"kg: the capsule's mass as the solver has it (PhysicsDynamics.Mass should be it)">>
         , obj_member<"Sliding", &character_controller::m_bSliding, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"On ground steeper than SlopeLimit: no support and no control - it slides (the animation should not walk into it)">>
         , obj_member<"Velocity", &character_controller::m_Velocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"GroundVelocity", &character_controller::m_GroundVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground body's velocity under it (a moving platform)">>
@@ -148,7 +150,7 @@ namespace xlioncore::physics
             b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
             for (int i = 0; i < n; ++i) { b3Filter F = b3Shape_GetFilter(Sh[i]); F.categoryBits = kCarrierCategoryBit; b3Shape_SetFilter(Sh[i], F, false); }
         }
-        const float m = b3Body_GetMass(Body), g = 9.81f;
+        const float m = b3Body_GetMass(Body), g = 9.81f; C.m_BodyMass = m;
         if (m <= 0) return;
 
         // the capsule's bottom below the body's origin (the body stays upright): the lowest point of its shapes

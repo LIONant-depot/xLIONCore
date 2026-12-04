@@ -215,7 +215,11 @@ namespace xlioncore::physics
     void backend::SetMotionLocks(b3BodyId BodyId, std::uint8_t Bits) noexcept
     {
         const b3MotionLocks Locks{ (Bits & 1) != 0, (Bits & 2) != 0, (Bits & 4) != 0, (Bits & 8) != 0, (Bits & 16) != 0, (Bits & 32) != 0 };
+        // (Box3D recomputes the mass from the shapes' density when the locks change: an authored PhysicsDynamics.Mass was lost - the 80 kg player
+        // capsule, rotation-locked, became 424 kg (1000 kg/m3), and pushed a 200 kg crate it should not move, job 668. Keep the mass it had)
+        const float Before = b3Body_GetMass(BodyId);
         b3Body_SetMotionLocks(BodyId, Locks);
+        if (Before > 0.0f) SetMass(BodyId, Before);
     }
 
     void backend::SetAwake(b3BodyId BodyId, bool Awake) noexcept

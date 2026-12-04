@@ -63,7 +63,8 @@ namespace xlioncore::physics
         float                   m_JumpTimer       = 0;
         bool                    m_bJumpHeld       = false;
         bool                    m_bJumpRequest    = false;
-        bool                    m_bSliding        = false;      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
+        bool                    m_bSliding        = false;
+        float                   m_PushForce       = 0;          // N: the feet's horizontal push this step (read only)      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
         xmath::fvec3            m_TakeoffVelocity {0, 0, 0};    // the ground's velocity when it left it: air control is relative to it (a jump off a moving platform keeps its speed)      // a scripted jump (Player off): jumps once when grounded, then clears
         bool                    m_bLocked         = false;
 
@@ -92,6 +93,7 @@ namespace xlioncore::physics
         , obj_member<"Airborne", +[](character_controller& O, bool bRead, bool& V) { if (bRead) V = !O.m_bGrounded && !O.m_bSliding; }, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Touching no ground (jumping, falling): for the animation's jump and fall. On a too-steep slope it is Sliding instead">>
         , obj_member<"TakeoffVelocity", &character_controller::m_TakeoffVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground's velocity when it last stood on it: in the air the controls are relative to it (a jump off a moving platform keeps its speed)">>
         , obj_member<"Grounded", &character_controller::m_bGrounded, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"PushForce", &character_controller::m_PushForce, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"N: the feet's horizontal push this step (at most the grip: MaxPushForce, the ground's friction x ShoeGrip x the weight)">>
         , obj_member<"Sliding", &character_controller::m_bSliding, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"On ground steeper than SlopeLimit: no support and no control - it slides (the animation should not walk into it)">>
         , obj_member<"Velocity", &character_controller::m_Velocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"GroundVelocity", &character_controller::m_GroundVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground body's velocity under it (a moving platform)">>
@@ -305,7 +307,7 @@ namespace xlioncore::physics
             }
         }
         if (C.m_bSliding) Fh = xmath::fvec3(0, 0, 0);                  // (on a too-steep slope: no control - it slides; legs do not push into it)
-        Force.x += Fh.m_X; Force.z += Fh.m_Z;
+        Force.x += Fh.m_X; Force.z += Fh.m_Z; C.m_PushForce = Fh.Length();
         if (C.m_bGrounded)
         {   // the slope's pull: the legs hold it up (a vertical spring), the ground's tilt still pulls it downhill, m g sin cos, as the reference
             // capsule resting on the ramp: up a ramp it slows, down it speeds up (the soft drive balances it)

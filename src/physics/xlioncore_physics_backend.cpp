@@ -86,6 +86,7 @@ namespace xlioncore::physics
         ShapeDef.density                    = Params.m_Density;
         ShapeDef.baseMaterial.friction      = Params.m_Friction;
         ShapeDef.baseMaterial.restitution   = Params.m_Restitution;
+        ShapeDef.baseMaterial.tangentVelocity = { Params.m_SurfaceVelocity.m_X, Params.m_SurfaceVelocity.m_Y, Params.m_SurfaceVelocity.m_Z };
         ShapeDef.filter.categoryBits        = Params.m_CategoryBits;
         ShapeDef.filter.maskBits            = Params.m_MaskBits;
         ShapeDef.filter.groupIndex          = Params.m_GroupIndex;

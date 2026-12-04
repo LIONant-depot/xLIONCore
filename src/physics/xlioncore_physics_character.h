@@ -45,6 +45,8 @@ namespace xlioncore::physics
         float   m_SlopeLimit        = 45.0f;    // deg
         float   m_JumpSpeed         = 4.0f;     // m/s
         float   m_AirDrag           = 0.7f;     // m2: drag coefficient x frontal area (a standing person ~0.7; 0 = none)
+        float   m_ShoeGrip          = 1.7f;     // the feet's grip = the ground's friction x this (capped by MaxPushForce): 0.6 (a default floor) ~ 1 g, ice 0.05 ~ 0.09 g
+        xmath::fvec3 m_Wind         {0, 0, 0};  // m/s: the air's velocity (AirDrag acts on the speed through the air)
 
         // runtime (read only)
         bool                    m_bGrounded       = false;
@@ -81,6 +83,8 @@ namespace xlioncore::physics
         , obj_member<"SlopeLimit", &character_controller::m_SlopeLimit, member_help<"Degrees: steeper ground is not ground (no support, no walking: it slides)">>
         , obj_member<"DriveGain", &character_controller::m_DriveGain, member_help<"1/s: the push per m/s short of the wanted speed (a soft drive). Up a slope the drive balances the slope's pull short of the wanted speed: it slows (10 deg ~ -0.3 m/s, 40 deg ~ -0.8 m/s at 6), and speeds up going down. Higher = stiffer">>
         , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground">>
+        , obj_member<"ShoeGrip", &character_controller::m_ShoeGrip, member_help<"The feet's grip: the most they push sideways is the ground's friction x ShoeGrip x the weight on them (and never more than MaxPushForce). A default floor (friction 0.6) gives about 1 g; ice (0.05) about 0.09 g - it skates and stops late">>
+        , obj_member<"Wind", &character_controller::m_Wind, member_help<"m/s: the air's velocity where it stands - AirDrag pushes it with the wind (a gust on a beam)">>
         , obj_member<"AirDrag", &character_controller::m_AirDrag, member_help<"Air resistance: drag coefficient x frontal area in m2 (a standing person ~0.7, a skydiver spread ~1.0, 0 = none); force = 0.5 x 1.225 x AirDrag x speed squared, so a 70 kg body falls no faster than ~40 m/s">>
         , obj_member<"Jump", &character_controller::m_bJumpRequest, member_flags<flags::DONT_SAVE>, member_help<"Set it to jump once (Player off: a script's Space): it jumps when grounded, then clears">>
         , obj_member<"Airborne", +[](character_controller& O, bool bRead, bool& V) { if (bRead) V = !O.m_bGrounded && !O.m_bSliding; }, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Touching no ground (jumping, falling): for the animation's jump and fall. On a too-steep slope it is Sliding instead">>
@@ -208,6 +212,15 @@ namespace xlioncore::physics
         const bool bGroundDynamic = bHit && b3Body_GetType(Ground) == b3_dynamicBody;
         b3Vec3 Vg{ 0, 0, 0 };
         if (bHit && b3Body_GetType(Ground) != b3_staticBody) Vg = b3Body_GetWorldPointVelocity(Ground, H.m_Point);
+        if (bHit)
+        {   // a conveyor: the ground's surface moves though the body does not (PhysicsMaterial.SurfaceVelocity, in the shape's frame), in its plane
+            const b3Vec3 Ts = b3Shape_GetSurfaceMaterial(H.m_Shape).tangentVelocity;
+            if (Ts.x != 0 || Ts.y != 0 || Ts.z != 0)
+            {
+                b3Vec3 Tw = b3RotateVector(b3Body_GetRotation(Ground), Ts); const float Tn = Tw.x * H.m_Normal.x + Tw.y * H.m_Normal.y + Tw.z * H.m_Normal.z;
+                Vg.x += Tw.x - Tn * H.m_Normal.x; Vg.y += Tw.y - Tn * H.m_Normal.y; Vg.z += Tw.z - Tn * H.m_Normal.z;
+            }
+        }
         C.m_GroundVelocity = C.m_bGrounded ? xmath::fvec3(Vg.x, Vg.y, Vg.z) : xmath::fvec3(0, 0, 0);
         C.m_GroundAngularVelocity = C.m_GroundCenter = C.m_GroundCenterVelocity = xmath::fvec3(0, 0, 0);
         if (C.m_bGrounded && b3Body_GetType(Ground) != b3_staticBody)     // (what carries a planted foot: GroundPointVelocity)
@@ -257,7 +270,9 @@ namespace xlioncore::physics
         xmath::fvec3 A = Dv * (bInput ? std::min(C.m_DriveGain, 1.0f / Dt) : 1.0f / Dt);
         if (const float An = A.Length(); An > Amax) A = A * (Amax / An);
         xmath::fvec3 Fh = A * m;
-        if (const float Fn = Fh.Length(), Cap = C.m_MaxPushForce * m * g; Fn > Cap) Fh = Fh * (Cap / Fn);
+        float Cap = C.m_MaxPushForce * m * g;
+        if (C.m_bGrounded) Cap = std::min(Cap, b3Shape_GetFriction(H.m_Shape) * C.m_ShoeGrip * C.m_SupportForce);     // (the feet grip what the ground's friction gives: ice skates)
+        if (const float Fn = Fh.Length(); Fn > Cap) Fh = Fh * (Cap / std::max(Fn, 1e-6f));
         if (!C.m_bGrounded && !bInput) Fh = xmath::fvec3(0, 0, 0);     // (in the air with no input: it flies)
         if (!C.m_bGrounded && bInput)        // (the reference's m_bBodyIsColliding: in the air against a wall or a ledge, no push - it does not climb it)
         {
@@ -287,10 +302,11 @@ namespace xlioncore::physics
         if (Force.x != 0 || Force.y != 0 || Force.z != 0) b3Body_ApplyForceToCenter(Body, Force, true);
         if (C.m_bGrounded && bGroundDynamic)                         // (two-way: what holds it up and pushes it presses on the ground body)
             b3Body_ApplyForce(Ground, b3Vec3{ -Force.x, -Force.y, -Force.z }, H.m_Point, true);
-        if (const float Sp = std::sqrt(V.x * V.x + V.y * V.y + V.z * V.z); C.m_AirDrag > 0 && Sp > 0.01f)
+        const b3Vec3 Va{ V.x - C.m_Wind.m_X, V.y - C.m_Wind.m_Y, V.z - C.m_Wind.m_Z };     // (through the air)
+        if (const float Sp = std::sqrt(Va.x * Va.x + Va.y * Va.y + Va.z * Va.z); C.m_AirDrag > 0 && Sp > 0.01f)
         {   // air resistance, quadratic in the speed through still air (it pushes on the air, not on the ground)
             const float D = 0.5f * 1.225f * C.m_AirDrag * Sp;
-            b3Body_ApplyForceToCenter(Body, b3Vec3{ -D * V.x, -D * V.y, -D * V.z }, true);
+            b3Body_ApplyForceToCenter(Body, b3Vec3{ -D * Va.x, -D * Va.y, -D * Va.z }, true);
         }
     }
 }

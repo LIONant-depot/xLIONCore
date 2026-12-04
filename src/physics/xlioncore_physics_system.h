@@ -839,6 +839,7 @@ namespace xlioncore::physics
                 S.m_Density       = bDynamic ? Material.m_Density : 0.0f;
                 S.m_Friction      = Material.m_Friction;
                 S.m_Restitution   = Material.m_Restitution;
+                S.m_SurfaceVelocity = Material.m_SurfaceVelocity;
                 S.m_CategoryBits  = BodyProps.m_CategoryBits;
                 S.m_MaskBits      = BodyProps.m_MaskBits;
                 S.m_GroupIndex    = BodyProps.m_GroupIndex;

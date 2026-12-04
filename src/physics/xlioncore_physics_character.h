@@ -137,6 +137,8 @@ namespace xlioncore::physics
         return C.m_GroundCenterVelocity + xmath::fvec3(W.m_Y * R.m_Z - W.m_Z * R.m_Y, W.m_Z * R.m_X - W.m_X * R.m_Z, W.m_X * R.m_Y - W.m_Y * R.m_X);
     }
 
+    // RESERVED collision category bits (keep this list current; a clash silently changes what collides): 58, 59 = the ragdoll (xAnimation's box3d
+    // adapter); 61 = projectile; 62 = the CharacterController's carrier capsule. Box3D's default category is all ones.
     // a thrown prop or projectile (the Manager, 2026-12-04): PhysicsBodyProperties.CategoryBits = kProjectileCategoryBit, MaskBits =
     // kProjectileMaskBits - it hits the world, crates and the ragdoll's hit shapes, NOT a CharacterController's capsule (the body takes the hit,
     // not the invisible carrier). Open: a big hit should feed back into the capsule (later)

@@ -24,6 +24,7 @@
 #include "../resources/xlioncore_resources_api.h"
 #include "plugins/xgeom_static.plugin/source/xgeom_static.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_ragdoll_runtime.h"
+#include "dependencies/xAnimation/source/adapters/xanimation_divergence_box3d.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_balancer.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_gait.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_clip_tracker.h"
@@ -74,6 +75,7 @@ namespace xlioncore::physics
     struct ragdoll
     {
         xanimation::body_graph      m_Graph;
+        xanimation::ragdoll_divergence m_Div; std::uint64_t m_DivTick = 0;     // (item 2: the divergence signal, XLION_RAGDOLL_DIVERGENCE=1; RagdollDivergence / RagdollExpectSupport)
         xanimation::ragdoll_runtime m_Runtime;
         int                         m_SubSteps = 4;
         b3BodyId                    m_PullAnchor = b3_nullBodyId;   // the editor's hand (PullRagdollBody): a static anchor and a motor joint to the grabbed body
@@ -598,6 +600,12 @@ namespace xlioncore::physics
                     { static const bool s_StreamId = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TARGET_STREAM"); return e && *e == '1'; }();     // (item 168: the ID's history is the ring - AnimPrev = ring k-1 (Prev), AnimPrev2 = ring k-2; empty off the stream)
                       const int i2 = (R.m_RingN - 3) & 3; const bool b2 = s_StreamId && R.m_RingN >= 3 && R.m_Ring[std::size_t(i2)].size() == Cur.size();
                       xanimation::SetTrackingTargets(R.m_Runtime.m_Box, R.m_Graph, Cur, R.m_TrackGain, R.m_TrackDamping, Prev, Dt, R.m_TrackFF, 9.81f, Tone, R.m_TrackMuscleCap, R.m_TrackSpringCap, b2 ? std::span<const xanimation::rigid>(R.m_Ring[std::size_t(i2)]) : std::span<const xanimation::rigid>{}); }
+                      {   // (item 2, PhysX-port thread: the divergence signal on this tick - effort vs the spring caps just set, off target, unexpected contacts,
+                          //  expected support (RagdollExpectSupport), pelvis vs support; [Divergence] lines on transitions. Off (unset): no work)
+                          static const bool s_Div = [] { const char* e = xanimation::Env("XLION_RAGDOLL_DIVERGENCE"); return e && *e == '1'; }();
+                          static const bool s_DivStream = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TARGET_STREAM"); return e && *e == '1'; }();     // (the stream's tick numbers when it runs)
+                          if (s_Div) R.m_Div.Update(R.m_Runtime.m_Box, R.m_Graph, Cur, Prev, Dt, s_DivStream ? R.m_Tick : ++R.m_DivTick, R.m_Runtime.m_Box.m_LastSpringCap);
+                      }
                     {   // (2026-12-03, Fable's step 1: the pose the DRIVES get this step, for the legs - XLION_RAGDOLL_TRACE_DRIVE=1 prints each body's target frame)
                         static const bool s_TD = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TRACE_DRIVE"); return e && *e == '1'; }();
                         if (s_TD)

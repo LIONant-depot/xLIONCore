@@ -795,6 +795,18 @@ namespace xlioncore::physics
         return nP;
     }
 
+    bool RagdollDivergence( const ragdoll& R, xanimation::divergence_report& Out ) noexcept
+    {
+        if (R.m_Div.m_LegOf.empty()) return false;     // (never updated: the signal is off)
+        Out = R.m_Div.m_Det.m_R; return true;
+    }
+
+    void RagdollExpectSupport( ragdoll& R, int Leg, bool bExpected, std::uint64_t FromTick, std::uint64_t ToTick ) noexcept
+    {
+        if (Leg < 0 || Leg > 1) return;
+        R.m_Div.m_Expect[Leg] = { bExpected, FromTick, ToTick };
+    }
+
     void RagdollDriveLoad( const ragdoll& R, std::vector<float>& Load ) noexcept
     {
         const auto& Bx = R.m_Runtime.m_Box; Load.assign(Bx.m_Joints.size(), -1.0f);

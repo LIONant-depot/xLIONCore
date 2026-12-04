@@ -10,6 +10,7 @@
 #include "xlioncore_physics_api.h"
 #include "dependencies/xAnimation/source/physical/xanimation_body_model.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_clip_tracker.h"
+#include "dependencies/xAnimation/source/physical/xanimation_divergence.h"     // (divergence_report: RagdollDivergence)
 #include <functional>
 #include <span>
 #include <string>
@@ -165,6 +166,10 @@ namespace xlioncore::physics
     XLIONCORE_API bool           RagdollTakeHitImpulse( ragdoll& Ragdoll, xmath::fvec3& Out ) noexcept;     // (the thrown props' impulse on its bodies since the last call (N s, world), then cleared; false: none - record item 137)
     XLIONCORE_API int            RagdollBodyContacts( const ragdoll& Ragdoll, int iBody, float& NormalImpulse, float& MinSeparation ) noexcept;     // (the body's contact points now, their normal impulse sum (N s), the deepest separation (m, < 0 penetrating))
     XLIONCORE_API void           RagdollDriveLoad( const ragdoll& Ragdoll, std::vector<float>& Load ) noexcept;
+    // Item 2 (XLION_RAGDOLL_DIVERGENCE=1): the divergence signal of the last physics tick (per leg + whole body; false when it is off), and the
+    // planner's expectation that a leg carries weight over ticks [From, To] (the stream's tick numbers) - a foot touching outside it is unexpected
+    XLIONCORE_API bool           RagdollDivergence( const ragdoll& Ragdoll, xanimation::divergence_report& Out ) noexcept;
+    XLIONCORE_API void           RagdollExpectSupport( ragdoll& Ragdoll, int Leg, bool bExpected, std::uint64_t FromTick, std::uint64_t ToTick ) noexcept;
 }
 
 #endif

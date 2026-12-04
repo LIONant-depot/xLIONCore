@@ -46,6 +46,7 @@ namespace xlioncore::physics
         float                   m_ResumeSpeed       = 0.0f;             // (runtime: the motor speed after the pause)
         float                   m_BreakForce        = 0.0f;             // N: the joint breaks (is gone for the rest of Play) when its force passes this; 0 = never
         bool                    m_bBroken           = false;            // (runtime)
+        float                   m_Age               = 0.0f;             // (runtime: seconds since the joint was made - BreakForce waits 0.5 s, its first steps settle)
 
         b3JointId               m_JointId           = b3_nullJointId;  // runtime
         std::uint64_t           m_BuiltHash         = 0;                // the authored values the joint was made with

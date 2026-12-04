@@ -329,7 +329,8 @@ namespace xlioncore::physics
             auto Set = Search(Q);
             Foreach(Set, [&](const xecs::component::entity& Entity, physics_joint& J) noexcept
             {
-                if (!Entity.isZombie() && J.m_BreakForce > 0 && B3_IS_NON_NULL(J.m_JointId) && b3Joint_IsValid(J.m_JointId))
+                J.m_Age += Dt;
+                if (!Entity.isZombie() && J.m_BreakForce > 0 && J.m_Age > 0.5f && B3_IS_NON_NULL(J.m_JointId) && b3Joint_IsValid(J.m_JointId))
                 {   // BreakForce: the force it carried last step past the limit - it is gone (SyncJoints leaves a broken joint unmade)
                     const b3Vec3 F = b3Joint_GetConstraintForce(J.m_JointId);
                     if (std::sqrt(F.x * F.x + F.y * F.y + F.z * F.z) > J.m_BreakForce)
@@ -619,7 +620,7 @@ namespace xlioncore::physics
                 else Other = m_Backend.Ground();
 
                 J.m_JointId   = CreateJoint(m_Backend.World(), J, Body.m_BodyId, Other, T.m_Scale);
-                J.m_BuiltHash = Hash;
+                J.m_BuiltHash = Hash; J.m_Age = 0;
                 std::printf("[Physics] joint made: entity 0x%llX kind %d to %s0x%llX\n", static_cast<unsigned long long>(Entity.m_Value), int(J.m_Kind)
                     , J.m_ConnectedBody.isValid() ? "entity " : "the world ", static_cast<unsigned long long>(J.m_ConnectedBody.m_Value));
                 std::fflush(stdout);

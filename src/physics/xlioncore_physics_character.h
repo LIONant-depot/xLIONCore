@@ -267,7 +267,15 @@ namespace xlioncore::physics
         if (!C.m_bGrounded) Amax *= C.m_AirControl;
         // (the soft drive only while it is asked to move - slopes and loads slow it; braking is a hard stop at BrakingDeceleration: the soft
         // drive's tail stretched a run's stop to 0.53 m, job 638)
-        xmath::fvec3 A = Dv * (bInput ? std::min(C.m_DriveGain, 1.0f / Dt) : 1.0f / Dt);
+        // (soft only ALONG the wanted direction: sideways the feet hold the line hard - with the soft drive across too, a side gust on the beam
+        // drifted it 0.5 m off, job 655)
+        xmath::fvec3 A = Dv * (1.0f / Dt);
+        if (bInput)
+        {
+            const xmath::fvec3 Wd = C.m_WantedVelocity * (1.0f / std::max(1e-6f, C.m_WantedVelocity.Length()));
+            const float Along = Dv.Dot(Wd);
+            A = A - Wd * (Along / Dt) + Wd * (Along * std::min(C.m_DriveGain, 1.0f / Dt));
+        }
         if (const float An = A.Length(); An > Amax) A = A * (Amax / An);
         xmath::fvec3 Fh = A * m;
         float Cap = C.m_MaxPushForce * m * g;

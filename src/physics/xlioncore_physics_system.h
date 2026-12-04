@@ -1,6 +1,7 @@
 #ifndef XLIONCORE_PHYSICS_SYSTEM_H
 #define XLIONCORE_PHYSICS_SYSTEM_H
 #pragma once
+#include <array>
 
 // Physics lifecycle:
 //   Creation: body_builder (a builder system, doc/xecs_builder_components.md) hands the entity's builder
@@ -19,6 +20,7 @@
 #include "../transform/xlioncore_transform.h"
 #include "../tags/xlioncore_tags.h"
 #include "../game/xlioncore_game.h"
+#include "../transform/xlioncore_locomotion.h"
 #include "../resources/xlioncore_resources_api.h"
 #include "plugins/xgeom_static.plugin/source/xgeom_static.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_ragdoll_runtime.h"
@@ -94,7 +96,20 @@ namespace xlioncore::physics
         xanimation::ragdoll_step    m_StepRec;                      // the step being recorded (targets and hits gathered before it, frames after)
         std::vector<xanimation::rigid> m_TrackPrev;
         std::vector<std::vector<xanimation::rigid>> m_StepCur; std::vector<xanimation::rigid> m_StepPrev;     // (m_StepPrev: the pose one step before the next - the drives' feed-forward velocity)      // (2026-12-03, R218/R219: the animation's body frames for each COMING physics step, sampled at its own time; ApplySupport takes one per step)
-        float m_TrackMuscleCap = 0, m_TrackSpringCap = 0;                 // TrackRagdoll's last call: the target one step back and its settings
+        float m_TrackMuscleCap = 0, m_TrackSpringCap = 0;
+        std::vector<float> m_Recover;
+        std::vector<xmath::fvec3> m_CapPrev; bool m_bCapInit = false; std::uint64_t m_nCapped = 0;     // (TARGET CAP, item 144)
+        std::vector<float> m_FootLow, m_FootLowZ; std::vector<char> m_FootSlip; float m_FootFriction = 1.5f; std::uint64_t m_FootMask = ~std::uint64_t(0);     // (SWING SLIP, item 143: each foot target's recent lowest, slipping now, the friction it had)
+        std::vector<xanimation::rigid> m_StepUsedBefore; float m_StepDt = 0;     // (item 164: the step target used before the last one, the step's Dt - the follower's velocity)
+        // TARGET STREAM (record item 167; Tomas's outside review 14:36Z 'ONE authoritative target stream per ragdoll'): XLION_RAGDOLL_TARGET_STREAM=1.
+        // The render side's step list is tagged with the tick of its first coming step (m_StreamFirst); each physics step consumes exactly its tick's
+        // sample; the drives' history is a ring of what physics consumed (tick, pose); an epoch starts on a reset (activation, a teleport) and clears it.
+        std::vector<std::vector<xanimation::rigid>> m_Stream; std::uint64_t m_StreamFirst = 0, m_Tick = 0; std::uint32_t m_Epoch = 0;
+        std::array<std::vector<xanimation::rigid>, 4> m_Ring; std::array<std::uint64_t, 4> m_RingTick{}; int m_RingN = 0;     // (newest at (m_RingN - 1) & 3)
+        std::uint64_t m_StreamMiss = 0, m_StreamHeld = 0, m_StreamTicks = 0;     // (ticks with no sample of their own / holding the last; reported)
+        xmath::fvec3 m_HitOut{0, 0, 0};     // (record item 137: the thrown props' impulse on her bodies since it was last taken - RagdollTakeHitImpulse)
+        float m_PinMlp = 1, m_TraceT = 0;     // (2026-12-03 night; PuppetMaster BehaviourPuppet: a hit drops the pin - the body yields to the world - and it regains at XLION_RAGDOLL_PIN_REGAIN /s)
+        std::vector<std::pair<int, float>> m_ToeGround;     // (2026-12-03: per toe bone, the ground under it - PoseRagdoll bends a drawn toe out of the ground)     // (per joint: its eased drive boost - recovery, Tomas 2026-12-02 "since puppet master has more experience than us")                 // TrackRagdoll's last call: the target one step back and its settings
         float                       m_TrackGain = 0, m_TrackDamping = 1, m_TrackFF = 0, m_TrackDt = 0;
         std::vector<float>          m_TrackTone;                    // KD4b: TrackRagdoll's last per-joint tone (recorded with each step)
         bool                        m_bTrackSupported = false;
@@ -107,6 +122,85 @@ namespace xlioncore::physics
         std::vector<xanimation::rigid> m_BalPrev;
         std::vector<xanimation::rigid> m_BalAnim;                   // (E66: the animation's targets the balancer works from each physics step)                   // (its last targets as the balancer changed them: the feed-forward motor's previous)
         int                         m_nSteps = 0;
+
+        // Yielding pelvis (2026-12-03, research physx_vs_xbox3d revision item 2; xbox3d JointDriveTest TestBlockedStance): XLION_RAGDOLL_YIELD_PELVIS=<c>
+        // keeps a Supported root DYNAMIC on a vertical slide: a kinematic anchor follows the animated root (as the root did), a prismatic joint
+        // along world up holds the root to it in turning and sideways exactly, and its motor servos the height back (speed = -height / _TAU,
+        // 0.1 s) with its force capped at c M g, within [-_DOWN, +_UP] m (0.01, 0.15). When the legs are blocked (hips too low over a planted
+        // foot) the floor lifts the pelvis instead of the joints stretching and the foot sinking (fixture: kinematic 2.9 cm stretch, 1.9 cm in;
+        // slide 0.06, 0.04). (v3: the motor-joint versions 2dcc503..5d62057 let the hip springs (~35-40k N m/rad) turn and shove the root -
+        // pops x3-6 on obstacles; an uncapped slide spring does not yield at all.) Unset or 0: the kinematic root, as before.
+        effector_joint              m_PelvisYield;
+        std::vector<effector_joint> m_PinDrive;                     // XLION_RAGDOLL_PIN_DRIVE (Unreal's physical animation, world space): one capped motor joint per body
+        static float EnvFloat( const char* pName, float Default ) noexcept
+        {
+            char* p = nullptr; std::size_t n = 0; float v = Default;
+            if (_dupenv_s(&p, &n, pName) == 0 && p && *p) v = float(std::atof(p));
+            std::free(p); return v;
+        }
+        static float YieldPelvis() noexcept { static const float s = std::max(EnvFloat("XLION_RAGDOLL_YIELD_PELVIS", 1.5f), 0.0f); return s; }     // (default 1.5 with the 5 deg slope gate, record item 115, ws2 2026-12-04; 0 = the kinematic root)
+        void FreePelvisYield() noexcept
+        {
+            if (b3Joint_IsValid(m_PelvisYield.m_Joint)) b3DestroyJoint(m_PelvisYield.m_Joint, true);
+            if (b3Body_IsValid(m_PelvisYield.m_Anchor)) b3DestroyBody(m_PelvisYield.m_Anchor);
+            m_PelvisYield = {};
+        }
+        // Hold the root at T: kinematic (today), or with the switch on a vertical slide under a kinematic anchor (called every physics step)
+        void HoldRoot( const xanimation::rigid& T, float Dt ) noexcept
+        {
+            if (m_Runtime.m_Box.m_Bodies.empty()) return;
+            const auto Root = m_Runtime.m_Box.m_Bodies[0];
+            const float Yield = YieldPelvis();
+            if (Yield <= 0)
+            {
+                if (b3Body_GetType(Root) != b3_kinematicBody) b3Body_SetType(Root, b3_kinematicBody);
+                b3Body_SetTargetTransform(Root, b3MakeWorldTransform(xanimation::ToB3(T)), Dt, true);
+                return;
+            }
+            // the slide's frames: world up as their x axis (Box3D's prismatic axis is frame A's x), from the anchor and from the root, at T's rotation
+            const xmath::fquat Up(0, 0, 0.70710678f, 0.70710678f);     // (x -> +y: 90 deg about z)
+            const auto Q = T.m_Q.ConjugateCopy() * Up;
+            const b3Transform Frame{ { 0, 0, 0 }, xanimation::ToB3(Q) };
+            static const float s_Tau = std::max(EnvFloat("XLION_RAGDOLL_YIELD_PELVIS_TAU", 0.1f), 1e-3f);
+            if (!b3Joint_IsValid(m_PelvisYield.m_Joint))
+            {
+                FreePelvisYield();
+                if (b3Body_GetType(Root) != b3_dynamicBody) b3Body_SetType(Root, b3_dynamicBody);
+                b3BodyDef AD = b3DefaultBodyDef(); AD.type = b3_kinematicBody; AD.position = b3Body_GetPosition(Root); AD.rotation = b3Body_GetRotation(Root);
+                m_PelvisYield.m_Anchor = b3CreateBody(b3Body_GetWorld(Root), &AD);
+                float M = 0; for (const auto& B : m_Graph.m_Bodies) M += B.m_Mass;
+                const float Cap = Yield * M * 9.81f;
+                const float Up = EnvFloat("XLION_RAGDOLL_YIELD_PELVIS_UP", 0.15f), Down = EnvFloat("XLION_RAGDOLL_YIELD_PELVIS_DOWN", 0.01f);
+                b3PrismaticJointDef JD = b3DefaultPrismaticJointDef();
+                JD.base.bodyIdA = m_PelvisYield.m_Anchor; JD.base.bodyIdB = Root; JD.base.localFrameA = Frame; JD.base.localFrameB = Frame;
+                JD.enableMotor = true; JD.maxMotorForce = Cap; JD.motorSpeed = 0;
+                JD.enableLimit = true; JD.lowerTranslation = -Down; JD.upperTranslation = Up;
+                m_PelvisYield.m_Joint = b3CreatePrismaticJoint(b3Body_GetWorld(Root), &JD); m_PelvisYield.m_Body = 0;
+                std::printf("[Ragdoll] yielding pelvis (vertical slide): height servo tau %.3f s, force cap %.0f N (%.2f x M g), range -%.3f..+%.3f m\n", s_Tau, Cap, Yield, Down, Up); std::fflush(stdout);
+            }
+            b3Joint_SetLocalFrameA(m_PelvisYield.m_Joint, Frame);
+            b3Joint_SetLocalFrameB(m_PelvisYield.m_Joint, Frame);
+            // (slope gate, Manager 2026-12-04 04:13Z, record item 115: XLION_RAGDOLL_YIELD_SLOPE_DEG = d gives way only where the ground under the root
+            //  slopes more than d degrees - on level ground the slide's motor is ~50 M g, the kinematic hold; the held hips pressed the run's stance leg into
+            //  ramps (item 112) while the give cost flat ground (item 113). Prototype: a ray under the root (ragdoll and carrier shapes skipped); the
+            //  controller's GroundNormal is the clean source once this pays)
+            static const float s_SlopeCos = [] { const float d = EnvFloat("XLION_RAGDOLL_YIELD_SLOPE_DEG", 5.0f); return d > 0 ? std::cos(d * 3.14159265f / 180.0f) : 0.0f; }();
+            if (s_SlopeCos > 0)
+            {
+                b3QueryFilter F{ ~std::uint64_t(0), ~((std::uint64_t(1) << 58) | (std::uint64_t(1) << 59) | (std::uint64_t(1) << 61) | (std::uint64_t(1) << 62)) };
+                const b3Vec3 O = xanimation::ToB3(T.m_P);
+                const b3RayResult H = b3World_CastRayClosest(b3Body_GetWorld(Root), O, { 0, -2.0f, 0 }, F);
+                const bool bLevel = !b3Shape_IsValid(H.shapeId) || H.normal.y >= s_SlopeCos;
+                float M = 0; for (const auto& B : m_Graph.m_Bodies) M += B.m_Mass;
+                b3PrismaticJoint_SetMaxMotorForce(m_PelvisYield.m_Joint, Yield * M * 9.81f);     // (v2: level ground = the root kinematic again, exactly the old hold - a 50 M g motor read +1.3 cm flat hip, 4 runs)
+            if (bLevel) { if (b3Body_GetType(Root) != b3_kinematicBody) b3Body_SetType(Root, b3_kinematicBody); b3Body_SetTargetTransform(Root, b3MakeWorldTransform(xanimation::ToB3(T)), Dt, true); }
+            else if (b3Body_GetType(Root) != b3_dynamicBody) b3Body_SetType(Root, b3_dynamicBody);
+            }
+            b3PrismaticJoint_SetMotorSpeed(m_PelvisYield.m_Joint, -b3PrismaticJoint_GetTranslation(m_PelvisYield.m_Joint) / s_Tau);
+            b3Body_SetTargetTransform(m_PelvisYield.m_Anchor, b3MakeWorldTransform(xanimation::ToB3(T)), Dt, true);
+            b3Body_SetAwake(Root, true);
+        }
+
         // Gait mode (RagdollWalk, 2026-11-21): an unsupported tracked ragdoll WALKS (xanimation::gait) instead of the push-recovery balancer -
         // its own steps toward the request (a heading and a world velocity), every physics step (Before in ApplySupport, After between the step and
         // the capture). NaN heading: keep the one it walks on.
@@ -279,10 +373,30 @@ namespace xlioncore::physics
                     if (p->m_pStepLog) p->m_StepRec.m_Hits.push_back({ H.m_EventId, H.m_Body, H.m_Point, H.m_Impulse, bNew ? 0 : 1 });
                     const auto& Bodies = p->m_Runtime.m_Box.m_Bodies;
                     if (bNew && H.m_Body >= 0 && H.m_Body < int(Bodies.size()))
-                        b3Body_ApplyLinearImpulse(Bodies[std::size_t(H.m_Body)], { H.m_Impulse.m_X, H.m_Impulse.m_Y, H.m_Impulse.m_Z }, b3Pos{ H.m_Point.m_X, H.m_Point.m_Y, H.m_Point.m_Z }, true);
+                    {   b3Body_ApplyLinearImpulse(Bodies[std::size_t(H.m_Body)], { H.m_Impulse.m_X, H.m_Impulse.m_Y, H.m_Impulse.m_Z }, b3Pos{ H.m_Point.m_X, H.m_Point.m_Y, H.m_Point.m_Z }, true);
+                        p->m_PinMlp = 0;     // (the pin breaks: Tomas 2026-12-03 02:02Z "their pins are meant to break... the transmission between animation to ragdoll") 
+                    }
                     std::printf("[Ragdoll] hit %llu %s: body %d, impulse %.1f N s\n", static_cast<unsigned long long>(H.m_EventId), bNew ? "applied" : "duplicate (already applied: dropped)", H.m_Body, H.m_Impulse.Length());
                     std::fflush(stdout);
                 }
+                // HIT BY CONTACT (Manager 2026-12-04 06:53Z, record item 132; the same pin break as an event hit above, R57): a body struck by a loose
+                // dynamic body (a thrown box) with a normal impulse over XLION_RAGDOLL_HIT_BREAK_DV x its own mass (a velocity change, m/s) breaks the
+                // pin - the drives give, regained at XLION_RAGDOLL_PIN_REGAIN /s - so a graze does nothing and a square hit yields. 0: off
+                { static const float s_HitDv = [] { const char* e = xanimation::Env("XLION_RAGDOLL_HIT_BREAK_DV"); return e && *e ? float(std::atof(e)) : 0.0f; }();
+                  if (s_HitDv > 0)
+                      for (const auto& Bd : p->m_Runtime.m_Box.m_Bodies)
+                      {   b3ContactData Cd[8]; const int nC = b3Body_GetContactData(Bd, Cd, 8);
+                          for (int c = 0; c < nC; ++c)
+                          {   const auto Oa = b3Shape_GetBody(Cd[c].shapeIdA), Ob = b3Shape_GetBody(Cd[c].shapeIdB); const auto Other = (Oa.index1 == Bd.index1) ? Ob : Oa;
+                              if (b3Body_GetType(Other) != b3_dynamicBody) continue;
+              { const auto Os = (Oa.index1 == Bd.index1) ? Cd[c].shapeIdB : Cd[c].shapeIdA; if (b3Shape_GetFilter(Os).categoryBits != (std::uint64_t(1) << 61)) continue; }     // (thrown props only - xlioncore::physics::kProjectileCategoryBit: the player's own capsule read 878 N s on a toe)
+                              bool bOwn = false; for (const auto& Q : p->m_Runtime.m_Box.m_Bodies) if (Q.index1 == Other.index1) { bOwn = true; break; }
+                              if (bOwn) continue;
+                              float Imp = 0; xmath::fvec3 Iv(0, 0, 0); const bool bA = (Oa.index1 == Bd.index1); for (int m = 0; m < Cd[c].manifoldCount; ++m) { const auto& Mf = Cd[c].manifolds[m]; float Im = 0; for (int k = 0; k < Mf.pointCount; ++k) Im += Mf.points[k].totalNormalImpulse; Imp += Im; const float sg = bA ? -1.0f : 1.0f; Iv = Iv + xmath::fvec3(Mf.normal.x, Mf.normal.y, Mf.normal.z) * (sg * Im); } p->m_HitOut = p->m_HitOut + Iv;     /* (the impulse ON our body: the normal points from A to B) */
+                              const float M = b3Body_GetMass(Bd);
+                              if (M > 0 && Imp > s_HitDv * M) { if (p->m_PinMlp > 0.5f) { std::printf("[Ragdoll] hit by contact: %.2f N s on a %.1f kg body (dv %.2f m/s): the pin breaks%c", Imp, M, Imp / M, 10); std::fflush(stdout); } p->m_PinMlp = 0; }
+                          }
+                      } }
                 p->m_Hits.clear();
             }
         }
@@ -291,20 +405,295 @@ namespace xlioncore::physics
         // Before every fixed step. Supported tracking (C86): the kinematic root is aimed at the animation's root again each step - TrackRagdoll
         // runs once a frame and gave it the velocity to reach the target in ONE fixed step, which it kept for every step of the frame: at 2-3
         // steps a frame (a Debug editor under 30 fps, or a busy PC) it overshot, and the error doubled each frame until the ragdoll exploded
+        // The character controllers (xlioncore_physics_character.h), right before each physics step: the player's stick or the entity's
+        // Locomotion.Move is the wanted velocity; the controller writes Locomotion.Move back so the animation walks where the body goes.
+        void StepCharacters(const game* pGame) noexcept
+        {
+            if (!pGame) return;
+            xecs::query::instance Q;
+            Q.m_Must.AddFromComponents<physics_body, character_controller>();
+            auto Set = Search(Q);
+            const auto& In = pGame->m_Input;
+            const float Dt = pGame->m_Time.m_FixedDeltaTime;
+            Foreach(Set, [&](const xecs::component::entity& Entity, physics_body& Body, character_controller& C, xlioncore::locomotion* pLoco) noexcept
+            {
+                if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId) || b3Body_GetType(Body.m_BodyId) != b3_dynamicBody) return;
+                xmath::fvec3 Move(0, 0, 0); bool bJump = false;
+                if (C.m_bPlayer)
+                {
+                    const float Sp = (In.m_Buttons & game::input::RUN) ? C.m_RunSpeed : C.m_WalkSpeed;
+                    Move = xmath::fvec3(In.m_MoveWorld[0], 0, In.m_MoveWorld[1]) * Sp;
+                    bJump = (In.m_Buttons & game::input::JUMP) != 0;
+                    C.m_bCrouch = (In.m_Buttons & game::input::CROUCH) != 0;
+                    if (pLoco) pLoco->m_Move = Move;
+                }
+                else if (pLoco) Move = xmath::fvec3(pLoco->m_Move.m_X, 0, pLoco->m_Move.m_Z);
+                if (C.m_bJumpRequest) bJump = !C.m_bJumpHeld;           // (a script's jump: a press this step, released the next)
+                StepCharacter(C, Body.m_BodyId, Move, bJump, Dt);
+                if (C.m_bJumpRequest && C.m_JumpTimer > 0) C.m_bJumpRequest = false;     // (it jumped)
+                if (C.m_bPlayer)                                    // (the host's follow camera orbits the player's capsule, animation or not)
+                {
+                    const b3Pos P = b3Body_GetPosition(Body.m_BodyId);
+                    pGame->m_PlayerPos[0] = float(P.x); pGame->m_PlayerPos[1] = float(P.y); pGame->m_PlayerPos[2] = float(P.z); pGame->m_bPlayerPos = true;
+                }
+            });
+        }
+
+        // PhysicsJoint.PingPong: a motor with limits turns back at each limit (moving platforms by force), before each physics step
+        void StepPingPong(float Dt) noexcept
+        {
+            xecs::query::instance Q;
+            Q.m_Must.AddFromComponents<physics_joint>();
+            auto Set = Search(Q);
+            Foreach(Set, [&](const xecs::component::entity& Entity, physics_joint& J) noexcept
+            {
+                J.m_Age += Dt;
+                if (!Entity.isZombie() && B3_IS_NON_NULL(J.m_JointId) && b3Joint_IsValid(J.m_JointId))
+                { const b3Vec3 F = b3Joint_GetConstraintForce(J.m_JointId); J.m_Force = std::sqrt(F.x * F.x + F.y * F.y + F.z * F.z); }
+                if (!Entity.isZombie() && J.m_BreakForce > 0 && J.m_Age > 0.5f && B3_IS_NON_NULL(J.m_JointId) && b3Joint_IsValid(J.m_JointId))
+                {   // BreakForce: the force it carried last step past the limit - it is gone (SyncJoints leaves a broken joint unmade)
+                    const b3Vec3 F = b3Joint_GetConstraintForce(J.m_JointId);
+                    if (std::sqrt(F.x * F.x + F.y * F.y + F.z * F.z) > J.m_BreakForce)
+                    {
+                        b3Joint_WakeBodies(J.m_JointId); b3DestroyJoint(J.m_JointId, true); J.m_JointId = b3_nullJointId; J.m_bBroken = true;
+                        std::printf("[Physics] joint of entity 0x%llX broke (%.0f N past its BreakForce %.0f N)%c", static_cast<unsigned long long>(Entity.m_Value), std::sqrt(F.x * F.x + F.y * F.y + F.z * F.z), J.m_BreakForce, 10); std::fflush(stdout);
+                        return;
+                    }
+                }
+                if (Entity.isZombie() || !J.m_bPingPong || !J.m_EnableMotor || !J.m_EnableLimit || !b3Joint_IsValid(J.m_JointId)) return;
+                const float Margin = 0.02f * std::max(1e-3f, J.m_UpperLimit - J.m_LowerLimit);
+                const bool bPrismatic = J.m_Kind == physics_joint::kind::PRISMATIC;
+                if (J.m_PauseLeft > 0)                              // (waiting at a limit: then on, the other way)
+                {
+                    J.m_PauseLeft -= Dt;
+                    if (J.m_PauseLeft <= 0) { if (bPrismatic) b3PrismaticJoint_SetMotorSpeed(J.m_JointId, J.m_ResumeSpeed); else b3RevoluteJoint_SetMotorSpeed(J.m_JointId, J.m_ResumeSpeed); b3Joint_WakeBodies(J.m_JointId); }
+                    return;
+                }
+                const auto Turn = [&](float S) noexcept      // (back the other way, after the pause if there is one; a stopped motor still holds its load)
+                {
+                    if (J.m_PingPongPause > 0) { J.m_PauseLeft = J.m_PingPongPause; J.m_ResumeSpeed = -S; S = 0; } else S = -S;
+                    if (bPrismatic) b3PrismaticJoint_SetMotorSpeed(J.m_JointId, S); else b3RevoluteJoint_SetMotorSpeed(J.m_JointId, S);
+                };
+                if (J.m_Kind == physics_joint::kind::PRISMATIC)
+                {
+                    const float X = b3PrismaticJoint_GetTranslation(J.m_JointId), S = b3PrismaticJoint_GetMotorSpeed(J.m_JointId);
+                    if (X >= J.m_UpperLimit - Margin && S > 0) Turn(S);
+                    else if (X <= J.m_LowerLimit + Margin && S < 0) Turn(S);
+                }
+                else if (J.m_Kind == physics_joint::kind::REVOLUTE)
+                {
+                    const float X = b3RevoluteJoint_GetAngle(J.m_JointId) * 57.29578f, S = b3RevoluteJoint_GetMotorSpeed(J.m_JointId);
+                    if (X >= J.m_UpperLimit - Margin && S > 0) Turn(S);
+                    else if (X <= J.m_LowerLimit + Margin && S < 0) Turn(S);
+                }
+                else return;
+                b3Joint_WakeBodies(J.m_JointId);
+            });
+        }
+
         void ApplySupport(float Dt) noexcept
         {
             for (auto& p : m_Ragdolls)
             {
                 auto& R = *p;
+                static const bool s_Stream = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TARGET_STREAM"); return e && *e == '1'; }();
+                if (s_Stream && !R.m_Stream.empty() && !R.m_bWalk && R.m_TrackGravityFF <= 0 && !R.m_pPose && !R.m_pClip && Dt > 0 && R.m_Stream.front().size() == R.m_Graph.m_Bodies.size())
+                {   // (the stream: this tick's own sample; a tick past the list holds its last sample and is counted)
+                    const std::uint64_t Tk = R.m_Tick++; ++R.m_StreamTicks;
+                    std::size_t idx = Tk >= R.m_StreamFirst ? std::size_t(Tk - R.m_StreamFirst) : 0;
+                    if (Tk < R.m_StreamFirst) ++R.m_StreamMiss;
+                    if (idx >= R.m_Stream.size()) { idx = R.m_Stream.size() - 1; ++R.m_StreamHeld; }
+                    R.m_StepCur.assign(1, R.m_Stream[idx]);
+                    const int iL = (R.m_RingN - 1) & 3;
+                    if (R.m_RingN > 0 && R.m_Ring[std::size_t(iL)].size() == R.m_StepCur[0].size() && (R.m_Ring[std::size_t(iL)][0].m_P - R.m_StepCur[0][0].m_P).Length() > 1.0f)
+                    {   R.m_RingN = 0; ++R.m_Epoch; std::printf("[TargetStream] epoch %u: the root target jumped over 1 m at tick %llu (a teleport): history cleared%c", R.m_Epoch, (unsigned long long)Tk, 10); }
+                    R.m_StepPrev = R.m_RingN > 0 ? R.m_Ring[std::size_t(iL)] : R.m_StepCur[0];     // (history = what physics consumed last tick)
+                    R.m_Ring[std::size_t(R.m_RingN & 3)] = R.m_StepCur[0]; R.m_RingTick[std::size_t(R.m_RingN & 3)] = Tk; ++R.m_RingN;
+                    if ((R.m_StreamTicks % 600) == 0) { std::printf("[TargetStream] %llu ticks: %llu before their list, %llu past its end (held)%c", (unsigned long long)R.m_StreamTicks, (unsigned long long)R.m_StreamMiss, (unsigned long long)R.m_StreamHeld, 10); std::fflush(stdout); }
+                }
                 if (!R.m_StepCur.empty() && !R.m_bWalk && R.m_TrackGravityFF <= 0 && !R.m_pPose && !R.m_pClip && Dt > 0 && R.m_StepCur.front().size() == R.m_Graph.m_Bodies.size())
                 {   // (per-step targets: this step's own pose - a slow frame's several steps no longer pull toward one stale pose)
                     auto Cur = std::move(R.m_StepCur.front()); R.m_StepCur.erase(R.m_StepCur.begin());
                     const auto& Prev = R.m_StepPrev.size() == Cur.size() ? R.m_StepPrev : (R.m_TrackTarget.size() == Cur.size() ? R.m_TrackTarget : Cur);     // (NOT the last target: Prev = Cur made the feed-forward motor brake every joint to zero speed - 31 deg behind)
-                    xanimation::SetTrackingTargets(R.m_Runtime.m_Box, R.m_Graph, Cur, R.m_TrackGain, R.m_TrackDamping, Prev, Dt, R.m_TrackFF, 9.81f, R.m_TrackTone, R.m_TrackMuscleCap, R.m_TrackSpringCap);
-                    R.m_TrackPrev = Prev; R.m_StepPrev = Cur; R.m_TrackTarget = std::move(Cur);
+                    // RECOVERY (2026-12-02/03): a joint whose body is knocked far from the clip (relative to the root) gets a stronger drive, up to
+                    // s_Rec[0] x, rising at once and easing back over ~0.3 s once it is home - a tripped foot was left trailing on its toes for good at
+                    // strength 800; a body on its target keeps the soft drive, so the floor still wins. XLION_RAGDOLL_RECOVER=max,from m,full m (0: off)
+                    static const std::array<float, 3> s_Rec = [] { std::array<float, 3> v{ 8, 0.05f, 0.20f }; if (const char* e = xanimation::Env("XLION_RAGDOLL_RECOVER"); e && *e) std::sscanf(e, "%f,%f,%f", &v[0], &v[1], &v[2]); return v; }();
+                    {   // TARGET CAP (record item 144; iStep's rule 'a correction never lands in one frame'): a body's target, relative to the root's, moves at most
+                        // XLION_RAGDOLL_TARGET_VMAX m/s per physics step (0: off) - a target that jumps (a planner flip, an IK switch) is followed over a few steps
+                        // instead of yanking the body; normal swings (under the cap) are untouched
+                        static const float s_VMax = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TARGET_VMAX"); return e && *e ? float(std::atof(e)) : 0.0f; }();
+                        if (s_VMax > 0 && Dt > 0 && !Cur.empty())
+                        {   if (R.m_CapPrev.size() != Cur.size()) R.m_CapPrev.assign(Cur.size(), xmath::fvec3(0, 0, 0)), R.m_bCapInit = false;
+                            const float Mx = s_VMax * Dt;
+                            for (std::size_t b = 1; b < Cur.size(); ++b)
+                            {   const xmath::fvec3 Rel = Cur[b].m_P - Cur[0].m_P;
+                                if (R.m_bCapInit) { const xmath::fvec3 D = Rel - R.m_CapPrev[b]; const float L = D.Length(); if (L > Mx) { const xmath::fvec3 C = R.m_CapPrev[b] + D * (Mx / L); Cur[b].m_P = Cur[0].m_P + C; R.m_CapPrev[b] = C; ++R.m_nCapped; std::printf("[TargetCap] body %zu: its target jumped %.1f cm in one step (%.1f m/s), held to %.1f cm%c", b, 100.0f * L, L / Dt, 100.0f * Mx, 10); continue; } }
+                                R.m_CapPrev[b] = Rel;
+                            }
+                            R.m_bCapInit = true;
+                        }
+                    }
+                    {   // SWING SLIP (Tomas 2026-12-04 08:31Z 'fast twitching when they are unable to resolve their positions', record item 143): a swinging foot
+                        // whose box dipped its toe into the ground stalled there 2-3 steps (friction + contact) while its target ran on, then was yanked 15-20 cm
+                        // in one step. While a foot's TARGET is up in its swing (over its recent lowest by > 3 cm), its shapes have no friction: a scuff slides
+                        // on instead of catching. Feet: leaf bodies more than 0.5 m under the root's target. XLION_RAGDOLL_SWING_SLIP=1
+                        static const bool s_Slip = [] { const char* e = xanimation::Env("XLION_RAGDOLL_SWING_SLIP"); return e && *e == '1'; }();
+                        static const bool s_Ghost = [] { const char* e = xanimation::Env("XLION_RAGDOLL_SWING_GHOST"); return e && *e == '1'; }();     // (=1: the swinging foot touches nothing at all - maskBits 0 - instead of sliding; item 143 v2)
+                        if ((s_Slip || s_Ghost) && Cur.size() == R.m_Runtime.m_Box.m_Bodies.size())
+                        {   if (R.m_FootLow.size() != Cur.size()) R.m_FootLow.assign(Cur.size(), 1e9f), R.m_FootSlip.assign(Cur.size(), 0);
+                            for (std::size_t b = 1; b < Cur.size(); ++b)
+                            {   bool bLeaf = true; for (const auto& J : R.m_Graph.m_Joints) if (std::size_t(J.m_BodyA) == b) { bLeaf = false; break; }
+                                if (!bLeaf || Cur[b].m_P.m_Y > Cur[0].m_P.m_Y - 0.5f) continue;
+                                // (v3, item 143: the swing is the target MOVING over 0.6 m/s on the ground plane - the lowest-height test lagged 10 cm a cycle and never fired; m_FootLow / m_FootLowZ keep its last x / z)
+                                if (R.m_FootLowZ.size() != Cur.size()) { R.m_FootLowZ.assign(Cur.size(), Cur[b].m_P.m_Z); for (std::size_t q2 = 0; q2 < Cur.size(); ++q2) { R.m_FootLow[q2] = Cur[q2].m_P.m_X; R.m_FootLowZ[q2] = Cur[q2].m_P.m_Z; } }
+                                const float Sp = Dt > 0 ? std::hypot(Cur[b].m_P.m_X - R.m_FootLow[b], Cur[b].m_P.m_Z - R.m_FootLowZ[b]) / Dt : 0.0f;
+                                R.m_FootLow[b] = Cur[b].m_P.m_X; R.m_FootLowZ[b] = Cur[b].m_P.m_Z;
+                                const char bSwing = Sp > 0.6f ? 1 : 0;
+                                if (bSwing != R.m_FootSlip[b])
+                                {   R.m_FootSlip[b] = bSwing; b3ShapeId Sh[16]; const int n = b3Body_GetShapes(R.m_Runtime.m_Box.m_Bodies[b], Sh, 16);
+                                    for (int k = 0; k < n; ++k) { if (s_Ghost) { auto F = b3Shape_GetFilter(Sh[k]); if (bSwing) { R.m_FootMask = F.maskBits ? F.maskBits : R.m_FootMask; F.maskBits = 0; } else F.maskBits = R.m_FootMask; b3Shape_SetFilter(Sh[k], F, true); continue; } if (bSwing) R.m_FootFriction = b3Shape_GetFriction(Sh[k]) > 0 ? b3Shape_GetFriction(Sh[k]) : R.m_FootFriction; b3Shape_SetFriction(Sh[k], bSwing ? 0.0f : R.m_FootFriction); } }
+                            }
+                        }
+                    }
+                    std::vector<float> Tone(R.m_TrackTone);
+                    if (s_Rec[0] > 1 && R.m_Runtime.m_Cur.size() == Cur.size() && !Cur.empty())
+                    {
+                        const auto& G = R.m_Graph; if (R.m_Recover.size() != G.m_Joints.size()) R.m_Recover.assign(G.m_Joints.size(), 1.0f);
+                        if (Tone.size() != G.m_Joints.size()) Tone.assign(G.m_Joints.size(), 1.0f);
+                        const auto Rb = R.m_Runtime.m_Cur[0].m_P, Rt = Cur[0].m_P;
+                        for (std::size_t j = 0; j < G.m_Joints.size(); ++j)
+                        {
+                            const auto b = std::size_t(G.m_Joints[j].m_BodyB); if (b >= Cur.size()) continue;
+                            const float d = ((R.m_Runtime.m_Cur[b].m_P - Rb) - (Cur[b].m_P - Rt)).Length();
+                            // (and its TURN: a foot hanging 90 deg at the ankle barely moves its centre - Tomas 18:32Z "unable to reset its feet"; 20 deg -> 60 deg)
+                            const auto Dq = (R.m_Runtime.m_Cur[b].m_Q * R.m_Runtime.m_Cur[0].m_Q.ConjugateCopy()) * (Cur[b].m_Q * Cur[0].m_Q.ConjugateCopy()).ConjugateCopy();
+                            const float Ang = 2.0f * std::acos(std::min(1.0f, std::fabs(Dq.m_W)));
+                            const float Far = std::max(std::clamp((d - s_Rec[1]) / std::max(1e-3f, s_Rec[2] - s_Rec[1]), 0.0f, 1.0f), std::clamp((Ang - 0.35f) / 0.70f, 0.0f, 1.0f));
+                            const float Want = 1.0f + (s_Rec[0] - 1.0f) * Far;
+                            auto& Bo = R.m_Recover[j]; Bo = Want > Bo ? Want : Bo + (Want - Bo) * (1.0f - std::exp(-Dt / 0.3f));
+                            Tone[j] *= Bo;
+                        }
+                    }
+                    {   // (the drives give with the pin, record item 133: PuppetMaster's unpinned muscle weight - while m_PinMlp is down after a hit, every joint's
+                        //  stiffness is scaled to floor + (1 - floor) x m_PinMlp, regained with the pin. XLION_RAGDOLL_HIT_TONE = floor (PuppetMaster's unpinnedMuscleWeightMlp 0.3; 1: off))
+                        static const float s_HitTone = [] { const char* e = xanimation::Env("XLION_RAGDOLL_HIT_TONE"); return e && *e ? float(std::atof(e)) : 0.3f; }();
+                        if (s_HitTone < 1.0f && R.m_PinMlp < 1.0f)
+                        {   if (Tone.size() != R.m_Graph.m_Joints.size()) Tone.assign(R.m_Graph.m_Joints.size(), 1.0f);
+                            const float k = s_HitTone + (1.0f - s_HitTone) * R.m_PinMlp; for (auto& t : Tone) t *= k; }
+                    }
+                    {   // XLION_RAGDOLL_STEP_METER=N (2026-12-04, PhysX-port thread): the target meter on the per-step calls only - the SetTrackingTargets
+                        // meter (XLION_RAGDOLL_TARGET_METER) also sees the once-a-frame call (TrackRagdoll), whose targets the steps then override
+                        static const int s_StepMeter = [] { const char* e = xanimation::Env("XLION_RAGDOLL_STEP_METER"); return e && *e ? std::atoi(e) : 0; }();
+                        static xanimation::target_meter s_Tm;     // ponytail: one meter, fine for one ragdoll
+                        if (s_StepMeter > 0) { s_Tm.Add(Cur, Prev, Dt); if (s_Tm.m_Calls % unsigned(s_StepMeter) == 0) s_Tm.Report("step"); }
+                    }
+                    { static const bool s_StreamId = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TARGET_STREAM"); return e && *e == '1'; }();     // (item 168: the ID's history is the ring - AnimPrev = ring k-1 (Prev), AnimPrev2 = ring k-2; empty off the stream)
+                      const int i2 = (R.m_RingN - 3) & 3; const bool b2 = s_StreamId && R.m_RingN >= 3 && R.m_Ring[std::size_t(i2)].size() == Cur.size();
+                      xanimation::SetTrackingTargets(R.m_Runtime.m_Box, R.m_Graph, Cur, R.m_TrackGain, R.m_TrackDamping, Prev, Dt, R.m_TrackFF, 9.81f, Tone, R.m_TrackMuscleCap, R.m_TrackSpringCap, b2 ? std::span<const xanimation::rigid>(R.m_Ring[std::size_t(i2)]) : std::span<const xanimation::rigid>{}); }
+                    {   // (2026-12-03, Fable's step 1: the pose the DRIVES get this step, for the legs - XLION_RAGDOLL_TRACE_DRIVE=1 prints each body's target frame)
+                        static const bool s_TD = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TRACE_DRIVE"); return e && *e == '1'; }();
+                        if (s_TD)
+                        {
+                            R.m_TraceT += Dt; std::printf("[DriveTarget] %.4f", R.m_TraceT);
+                            for (std::size_t b = 0; b < Cur.size() && b < R.m_Graph.m_Bodies.size(); ++b) { const int bo = R.m_Graph.m_Bodies[b].m_Bone; if (bo >= 1 && bo <= 9) std::printf(" | bone %d: %.3f %.3f %.3f q %.4f %.4f %.4f %.4f", bo, Cur[b].m_P.m_X, Cur[b].m_P.m_Y, Cur[b].m_P.m_Z, Cur[b].m_Q.m_X, Cur[b].m_Q.m_Y, Cur[b].m_Q.m_Z, Cur[b].m_Q.m_W); }
+                                                        // (the torque budget, Fable: per leg joint - the joint's own relative angle off its target (solver frames), what it delivered
+                            //  last sub-step (all parts; the motor alone; the anchor force); per leg body every contact with anything - the other body named)
+                            for (std::size_t j = 0; j < R.m_Graph.m_Joints.size() && j < R.m_Runtime.m_Box.m_Joints.size(); ++j)
+                            {
+                                const auto& J = R.m_Graph.m_Joints[j]; const int bo = J.m_Bone; if (bo < 2 || bo > 9 || bo == 4 || bo == 7) continue;
+                                const auto Ba = R.m_Runtime.m_Box.m_Bodies[std::size_t(J.m_BodyA)], Bb = R.m_Runtime.m_Box.m_Bodies[std::size_t(J.m_BodyB)];
+                                const auto qa = b3Body_GetRotation(Ba), qb = b3Body_GetRotation(Bb);
+                                const xmath::fquat Qa(qa.v.x, qa.v.y, qa.v.z, qa.s), Qb(qb.v.x, qb.v.y, qb.v.z, qb.s);
+                                const auto Act = ((Qa * J.m_FrameA.m_Q).ConjugateCopy() * (Qb * J.m_FrameB.m_Q)).NormalizeCopy();
+                                const auto Tgt = ((Cur[std::size_t(J.m_BodyA)].m_Q * J.m_FrameA.m_Q).ConjugateCopy() * (Cur[std::size_t(J.m_BodyB)].m_Q * J.m_FrameB.m_Q)).NormalizeCopy();
+                                const float Ang = 2.0f * std::acos(std::min(1.0f, std::fabs(xmath::fquat::Dot(Act, Tgt)))) * 57.29578f;
+                                const auto Jid = R.m_Runtime.m_Box.m_Joints[j]; const auto Tc = b3Joint_GetConstraintTorque(Jid); const auto Fc = b3Joint_GetConstraintForce(Jid);
+                                const float Tm = b3Joint_GetType(Jid) == b3_sphericalJoint ? b3Length(b3SphericalJoint_GetMotorTorque(Jid)) : (b3Joint_GetType(Jid) == b3_revoluteJoint ? std::fabs(b3RevoluteJoint_GetMotorTorque(Jid)) : 0.0f);
+                                float Sp = 0, Mo = 0, Li = 0, Cm = 0; if (b3Joint_GetType(Jid) == b3_sphericalJoint) { const auto T = b3SphericalJoint_GetTorques(Jid); Sp = b3Length(T.spring); Mo = b3Length(T.motor); Li = b3Length(T.limit); Cm = (Sp > 1 && Mo > 1) ? b3Dot(T.spring, T.motor) / (Sp * Mo) : 0.0f; } else if (b3Joint_GetType(Jid) == b3_revoluteJoint) { const auto T = b3RevoluteJoint_GetTorques(Jid); Sp = std::fabs(T.spring); Mo = std::fabs(T.motor); Li = std::fabs(T.limit); Cm = (Sp > 1 && Mo > 1) ? (T.spring * T.motor > 0 ? 1.0f : -1.0f) : 0.0f; } std::printf(" | J%d off %.1f deg, torque %.0f (spring %.0f, motor %.0f, limit %.0f, cos sm %.2f; motor api %.0f) N m, anchor %.0f N", bo, Ang, b3Length(Tc), Sp, Mo, Li, Cm, Tm, b3Length(Fc));
+                            }
+                            for (std::size_t b = 0; b < R.m_Graph.m_Bodies.size() && b < R.m_Runtime.m_Box.m_Bodies.size(); ++b)
+                            {
+                                const int bo = R.m_Graph.m_Bodies[b].m_Bone; if (bo < 2 || bo > 12 || bo == 4 || bo == 7) continue;
+                                b3ContactData Cd[8]; const int n = b3Body_GetContactData(R.m_Runtime.m_Box.m_Bodies[b], Cd, 8);
+                                for (int c = 0; c < n; ++c)
+                                {
+                                    float Imp = 0; for (int m = 0; m < Cd[c].manifoldCount; ++m) for (int k = 0; k < Cd[c].manifolds[m].pointCount; ++k) Imp += Cd[c].manifolds[m].points[k].totalNormalImpulse;
+                                    if (Imp <= 0) continue;
+                                    const auto Oa = b3Shape_GetBody(Cd[c].shapeIdA), Ob = b3Shape_GetBody(Cd[c].shapeIdB);
+                                    const auto Other = (Oa.index1 == R.m_Runtime.m_Box.m_Bodies[b].index1) ? Ob : Oa;
+                                    int ob = -1; for (std::size_t q = 0; q < R.m_Runtime.m_Box.m_Bodies.size(); ++q) if (R.m_Runtime.m_Box.m_Bodies[q].index1 == Other.index1) ob = R.m_Graph.m_Bodies[q].m_Bone;
+                                    const char* Kind = ob >= 0 ? "self" : b3Body_GetType(Other) == b3_staticBody ? "static" : b3Body_GetType(Other) == b3_kinematicBody ? "KINEMATIC" : "dynamic";
+                                    std::printf(" | C%d-%s%d %.2f N s", bo, Kind, ob, Imp);
+                                }
+                            }
+                            std::printf("\n");
+                        }
+                    }
+                    {   // PIN (2026-12-03 night; PuppetMaster Muscle.Pin, copied): every body (the held root aside) gets a velocity change toward its
+                        // target each step - w (anim velocity - body velocity + offset / dt - g dt), w = weight^pow, divided by 1 + offset^2 x falloff - and,
+                        // with angular on, the same toward its target turn. A body that lost its place is pulled back in the WORLD, not only through its
+                        // parent's joint. XLION_RAGDOLL_PIN=weight,pow,falloff,angular (PuppetMaster's defaults 1,4,5,0; 0: off)
+                        static const std::array<float, 4> s_Pin = [] { std::array<float, 4> v{ 1, 4, 5, 0 }; if (const char* e = xanimation::Env("XLION_RAGDOLL_PIN"); e && *e) std::sscanf(e, "%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3]); return v; }();
+                        static const float s_Regain = [] { const char* e = xanimation::Env("XLION_RAGDOLL_PIN_REGAIN"); return e && *e ? float(std::atof(e)) : 1.0f; }();     // (/s: PuppetMaster regainPinSpeed 1)
+                        R.m_PinMlp = std::min(1.0f, R.m_PinMlp + s_Regain * Dt);
+                        const float w = s_Pin[0] > 0 ? std::pow(std::min(1.0f, s_Pin[0] * R.m_PinMlp), s_Pin[1]) : 0.0f;
+                        if (w > 0 && Prev.size() == Cur.size() && R.m_Runtime.m_Box.m_Bodies.size() == Cur.size())
+                            for (std::size_t b = R.m_bTrackSupported ? 1 : 0; b < Cur.size(); ++b)
+                            {
+                                const auto Bd = R.m_Runtime.m_Box.m_Bodies[b]; const auto P = b3Body_GetPosition(Bd); const auto V = b3Body_GetLinearVelocity(Bd);
+                                const xmath::fvec3 Off(Cur[b].m_P.m_X - float(P.x), Cur[b].m_P.m_Y - float(P.y), Cur[b].m_P.m_Z - float(P.z));
+                                const auto Vt = (Cur[b].m_P - Prev[b].m_P) * (1.0f / Dt);
+                                const float k = w / (1.0f + Off.Dot(Off) * s_Pin[2]);
+                                const xmath::fvec3 Dv = (Vt - xmath::fvec3(V.x, V.y, V.z) + Off * (1.0f / Dt) + xmath::fvec3(0, 9.81f * Dt, 0)) * k;
+                                b3Body_SetLinearVelocity(Bd, b3Vec3{ V.x + Dv.m_X, V.y + Dv.m_Y, V.z + Dv.m_Z });
+                                if (s_Pin[3] > 0)
+                                {
+                                    const auto Q = b3Body_GetRotation(Bd); const xmath::fquat Qb(Q.v.x, Q.v.y, Q.v.z, Q.s); auto E = (Cur[b].m_Q * Qb.ConjugateCopy()).NormalizeCopy(); if (E.m_W < 0) E = xmath::fquat(-E.m_X, -E.m_Y, -E.m_Z, -E.m_W);
+                                    const float An = 2.0f * std::acos(std::min(1.0f, E.m_W)), Sn = std::sqrt(std::max(1e-12f, 1.0f - E.m_W * E.m_W));
+                                    const xmath::fvec3 Wt = xmath::fvec3(E.m_X, E.m_Y, E.m_Z) * (An / Sn / Dt); const auto W = b3Body_GetAngularVelocity(Bd);
+                                    const xmath::fvec3 Dw = (Wt - xmath::fvec3(W.x, W.y, W.z)) * (w * s_Pin[3]);     // (PuppetMaster: no distance falloff on the turn)
+                                    b3Body_SetAngularVelocity(Bd, b3Vec3{ W.x + Dw.m_X, W.y + Dw.m_Y, W.z + Dw.m_Z });
+                                }
+                            }
+                    }
+                    {   // PIN DRIVE (2026-12-03, Unreal's UPhysicalAnimationComponent in world space, PhysicalAnimationComponent.cpp:377-503): every
+                        // body (the held root aside) gets its own motor joint to a static anchor whose frame is the body's target, a spring in
+                        // position and in turn, both capped - solved implicitly in the step with the contacts, not a velocity change before it.
+                        // It breaks like the PIN: the caps scale with m_PinMlp (0 on a hit, regained at XLION_RAGDOLL_PIN_REGAIN /s).
+                        // XLION_RAGDOLL_PIN_DRIVE=hz,zeta,force,torque: hertz and damping ratio against the body's own mass, force cap x the body's
+                        // m g, torque cap x m g x 1 m. Unset or hz 0: off. (No gravity term: like Unreal, the spring sags g / w^2.)
+                        static const std::array<float, 4> s_PD = [] { std::array<float, 4> v{ 0, 1, 0, 0 }; if (const char* e = xanimation::Env("XLION_RAGDOLL_PIN_DRIVE"); e && *e) std::sscanf(e, "%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3]); return v; }();
+                        auto& Bodies = R.m_Runtime.m_Box.m_Bodies;
+                        if (s_PD[0] > 0 && Bodies.size() == Cur.size())
+                        {
+                            if (R.m_PinDrive.size() != Bodies.size()) R.m_PinDrive.resize(Bodies.size());
+                            static bool s_bSaid = false;
+                            if (!s_bSaid) { s_bSaid = true; std::printf("[Ragdoll] pin drive (world space, per body): %.1f Hz zeta %.2f, force cap %.2f x m g, torque cap %.2f x m g x 1 m, breaks with the pin\n", s_PD[0], s_PD[1], s_PD[2], s_PD[3]); std::fflush(stdout); }
+                            for (std::size_t b = R.m_bTrackSupported ? 1 : 0; b < Cur.size(); ++b)
+                            {
+                                auto& J = R.m_PinDrive[b]; const auto Id = Bodies[b];
+                                const b3Transform Tf{ xanimation::ToB3(Cur[b].m_P), xanimation::ToB3(Cur[b].m_Q) };
+                                if (!b3Joint_IsValid(J.m_Joint))
+                                {
+                                    b3BodyDef AD = b3DefaultBodyDef(); J.m_Anchor = b3CreateBody(b3Body_GetWorld(Id), &AD);
+                                    b3MotorJointDef JD = b3DefaultMotorJointDef();
+                                    JD.base.bodyIdA = J.m_Anchor; JD.base.bodyIdB = Id; JD.base.localFrameA = Tf; JD.base.localFrameB = { { 0, 0, 0 }, { { 0, 0, 0 }, 1 } };
+                                    JD.maxVelocityForce = 0; JD.maxVelocityTorque = 0;
+                                    JD.linearHertz = s_PD[0]; JD.linearDampingRatio = s_PD[1]; JD.angularHertz = s_PD[0]; JD.angularDampingRatio = s_PD[1];
+                                    J.m_Joint = b3CreateMotorJoint(b3Body_GetWorld(Id), &JD); J.m_Body = int(b);
+                                }
+                                const float mg = b3Body_GetMass(Id) * 9.81f;
+                                b3Joint_SetLocalFrameA(J.m_Joint, Tf);
+                                b3MotorJoint_SetMaxSpringForce(J.m_Joint, s_PD[2] * mg * R.m_PinMlp);
+                                b3MotorJoint_SetMaxSpringTorque(J.m_Joint, s_PD[3] * mg * R.m_PinMlp);
+                            }
+                        }
+                    }
+                    R.m_StepUsedBefore = Prev; R.m_StepDt = Dt; R.m_TrackPrev = Prev; R.m_StepPrev = Cur; R.m_TrackTarget = std::move(Cur);
                 }
                 if (R.m_bTrackSupported && !R.m_TrackTarget.empty() && !R.m_Runtime.m_Box.m_Bodies.empty() && Dt > 0)
-                    b3Body_SetTargetTransform(R.m_Runtime.m_Box.m_Bodies[0], b3MakeWorldTransform(xanimation::ToB3(R.m_TrackTarget[0])), Dt, true);
+                    R.HoldRoot(R.m_TrackTarget[0], Dt);
                 if (R.m_RootAssist > 0 && !R.m_bTrackSupported && !R.m_TrackTarget.empty() && !R.m_Runtime.m_Box.m_Bodies.empty() && Dt > 0)
                 {   // the root assist: a critically damped spring (1.5 Hz) of the root body toward the animated root, force and torque capped
                     const auto Bd = R.m_Runtime.m_Box.m_Bodies[0]; float M = 0; for (const auto& B : R.m_Graph.m_Bodies) M += B.m_Mass;
@@ -525,7 +914,7 @@ namespace xlioncore::physics
             auto  Set     = Search(Query);
             Foreach(Set, [&](const xecs::component::entity& Entity, const xlioncore::transform& T, const physics_body& Body, physics_joint& J) noexcept
             {
-                if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId)) return;
+                if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId) || J.m_bBroken) return;
                 const bool bAlive = B3_IS_NON_NULL(J.m_JointId) && b3Joint_IsValid(J.m_JointId);
                 const auto Hash   = J.Hash();
                 if (bAlive && Hash == J.m_BuiltHash) return;
@@ -547,7 +936,7 @@ namespace xlioncore::physics
                 else Other = m_Backend.Ground();
 
                 J.m_JointId   = CreateJoint(m_Backend.World(), J, Body.m_BodyId, Other, T.m_Scale);
-                J.m_BuiltHash = Hash;
+                J.m_BuiltHash = Hash; J.m_Age = 0;
                 std::printf("[Physics] joint made: entity 0x%llX kind %d to %s0x%llX\n", static_cast<unsigned long long>(Entity.m_Value), int(J.m_Kind)
                     , J.m_ConnectedBody.isValid() ? "entity " : "the world ", static_cast<unsigned long long>(J.m_ConnectedBody.m_Value));
                 std::fflush(stdout);
@@ -677,6 +1066,8 @@ namespace xlioncore::physics
                 });
 
                 ApplyHits();
+                StepCharacters(pGame);
+                StepPingPong(pGame->m_Time.m_FixedDeltaTime);
                 ApplySupport(pGame->m_Time.m_FixedDeltaTime);
                 for (auto& p : m_Ragdolls) p->RecordBeforeStep();
                 m_Backend.Step(pGame->m_Time.m_FixedDeltaTime);
@@ -775,6 +1166,7 @@ namespace xlioncore::physics
                 S.m_Density       = bDynamic ? Material.m_Density : 0.0f;
                 S.m_Friction      = Material.m_Friction;
                 S.m_Restitution   = Material.m_Restitution;
+                S.m_SurfaceVelocity = Material.m_SurfaceVelocity;
                 S.m_CategoryBits  = BodyProps.m_CategoryBits;
                 S.m_MaskBits      = BodyProps.m_MaskBits;
                 S.m_GroupIndex    = BodyProps.m_GroupIndex;

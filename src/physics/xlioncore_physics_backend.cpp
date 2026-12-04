@@ -1,6 +1,8 @@
 #include "xlioncore_physics_backend.h"
 #include "xlioncore_physics_tasks.h"
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 #include <array>
 #include <algorithm>
 
@@ -38,7 +40,11 @@ namespace xlioncore::physics
     backend::backend(void) noexcept
     {
         b3WorldDef WorldDef = b3DefaultWorldDef();
+        if (const char* e = std::getenv("XLION_PHYS_CONTACT"); e && *e) std::sscanf(e, "%f,%f,%f", &WorldDef.contactHertz, &WorldDef.contactDampingRatio, &WorldDef.contactSpeed);     // (2026-12-03 night experiment: contact stiffness hertz,damping,push speed - Box3D defaults 30,10,3; the solver caps hertz at 1/8 of the substep rate)
         tasks::Attach(WorldDef);        // the solver on this module's xscheduler workers (plan 13.5)
+        // joint mass conditioning (xbox3d d7a73b1, Unreal Chaos' MinParentMassRatio): XLION_JOINT_MASS_RATIO=10 for an A/B; off by default
+        // until a course says on (a hanging 300:1 chain stretched 33.9 cm, 1.6 at 10)
+        if (const char* e = std::getenv("XLION_JOINT_MASS_RATIO"); e && *e) WorldDef.jointMassRatio = float(std::atof(e));
         m_World = b3CreateWorld(&WorldDef);
     }
 
@@ -86,6 +92,7 @@ namespace xlioncore::physics
         ShapeDef.density                    = Params.m_Density;
         ShapeDef.baseMaterial.friction      = Params.m_Friction;
         ShapeDef.baseMaterial.restitution   = Params.m_Restitution;
+        ShapeDef.baseMaterial.tangentVelocity = { Params.m_SurfaceVelocity.m_X, Params.m_SurfaceVelocity.m_Y, Params.m_SurfaceVelocity.m_Z };
         ShapeDef.filter.categoryBits        = Params.m_CategoryBits;
         ShapeDef.filter.maskBits            = Params.m_MaskBits;
         ShapeDef.filter.groupIndex          = Params.m_GroupIndex;
@@ -214,7 +221,11 @@ namespace xlioncore::physics
     void backend::SetMotionLocks(b3BodyId BodyId, std::uint8_t Bits) noexcept
     {
         const b3MotionLocks Locks{ (Bits & 1) != 0, (Bits & 2) != 0, (Bits & 4) != 0, (Bits & 8) != 0, (Bits & 16) != 0, (Bits & 32) != 0 };
+        // (Box3D recomputes the mass from the shapes' density when the locks change: an authored PhysicsDynamics.Mass was lost - the 80 kg player
+        // capsule, rotation-locked, became 424 kg (1000 kg/m3), and pushed a 200 kg crate it should not move, job 668. Keep the mass it had)
+        const float Before = b3Body_GetMass(BodyId);
         b3Body_SetMotionLocks(BodyId, Locks);
+        if (Before > 0.0f) SetMass(BodyId, Before);
     }
 
     void backend::SetAwake(b3BodyId BodyId, bool Awake) noexcept

@@ -21,12 +21,14 @@ namespace xlioncore::physics::material
         float   m_Friction      = 0.6f;
         float   m_Restitution   = 0.0f;
         float   m_Density       = 1000.0f;      // Not the mass authority - PhysicsDynamics::Mass is
+        xmath::fvec3 m_SurfaceVelocity {0, 0, 0}; // m/s in the shape's own frame: a conveyor belt (what touches it is carried; the shape does not move)
 
         XPROPERTY_VDEF
         ( "PhysicsMaterial", descriptor
         , obj_member<"Friction",    &descriptor::m_Friction>
         , obj_member<"Restitution", &descriptor::m_Restitution>
         , obj_member<"Density",     &descriptor::m_Density>
+        , obj_member<"SurfaceVelocity", &descriptor::m_SurfaceVelocity, member_help<"m/s in the shape's own frame: a conveyor belt - what touches the surface is carried along it (Box3D tangent velocity); 0 = an ordinary surface">>
         )
     };
     XPROPERTY_VREG(descriptor)

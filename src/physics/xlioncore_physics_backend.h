@@ -44,6 +44,7 @@ namespace xlioncore::physics
         float           m_Density           = 0.0f;   // 0 for static/kinematic bodies
         float           m_Friction          = 0.6f;
         float           m_Restitution       = 0.0f;
+        xmath::fvec3    m_SurfaceVelocity   = {};     // conveyor (local to the shape)
         std::uint64_t   m_CategoryBits      = B3_DEFAULT_CATEGORY_BITS;
         std::uint64_t   m_MaskBits          = B3_DEFAULT_MASK_BITS;
         std::int32_t    m_GroupIndex        = 0;

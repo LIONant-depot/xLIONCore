@@ -143,6 +143,8 @@ namespace xlioncore::physics
     // the body's frame) toward Target, a mouse joint as Box2D v3 makes one (a motor joint's spring to a static anchor, Hertz, force capped at
     // four times the ragdoll's weight); call it before each step while the hand holds, and ReleaseRagdollPull when it lets go.
     XLIONCORE_API bool           RagdollBodyFrame( const ragdoll& Ragdoll, int iBody, xanimation::rigid& Out ) noexcept;
+    // the largest point-constraint stretch over the ragdoll's joints (b3Joint_GetLinearSeparation, m) and which joint (-1: none) - the joint projection gate, 2026-12-04
+    XLIONCORE_API float          RagdollMaxJointStretch( const ragdoll& Ragdoll, int& OutJoint ) noexcept;
     XLIONCORE_API void           PullRagdollBody( ragdoll& Ragdoll, int iBody, const xmath::fvec3& Local, const xmath::fvec3& Target, float Hertz = 12.0f ) noexcept;
     XLIONCORE_API void           ReleaseRagdollPull( ragdoll& Ragdoll ) noexcept;
 
@@ -153,11 +155,14 @@ namespace xlioncore::physics
     XLIONCORE_API void           SetRagdollEffectors( ragdoll& Ragdoll, std::span<const ragdoll_effector> Effectors ) noexcept;
     // 2026-12-03 (R218/R219): the animated bone worlds one step before the first coming physics step, then one for each coming step (call after
     // TrackRagdoll, which clears them): [0] is the feed-forward's previous pose, step i pulls toward [i + 1]
+    XLIONCORE_API void           SetRagdollToeGround( ragdoll& Ragdoll, std::span<const std::pair<int, float>> ToeGround ) noexcept;     // (per toe bone: the ground height under it; PoseRagdoll lifts the drawn toe out of it)
     XLIONCORE_API void           SetRagdollStepTargets( ragdoll& Ragdoll, std::span<const std::vector<xanimation::rigid>> BoneWorlds ) noexcept;
     XLIONCORE_API float          RagdollMass( const ragdoll& Ragdoll ) noexcept;
     // R211 meters: a body's touching shapes' world box (exact for spheres, capsules and boxes along the world axes: a wall or floor face's
     // depth is Max - face), false when it has none; each joint's drive load (|torque| / its muscle cap; -1: the joint is an uncapped spring)
     XLIONCORE_API bool           RagdollBodyColliderBox( const ragdoll& Ragdoll, int iBody, xmath::fvec3& Min, xmath::fvec3& Max ) noexcept;
+    XLIONCORE_API bool           RagdollTakeHitImpulse( ragdoll& Ragdoll, xmath::fvec3& Out ) noexcept;     // (the thrown props' impulse on its bodies since the last call (N s, world), then cleared; false: none - record item 137)
+    XLIONCORE_API int            RagdollBodyContacts( const ragdoll& Ragdoll, int iBody, float& NormalImpulse, float& MinSeparation ) noexcept;     // (the body's contact points now, their normal impulse sum (N s), the deepest separation (m, < 0 penetrating))
     XLIONCORE_API void           RagdollDriveLoad( const ragdoll& Ragdoll, std::vector<float>& Load ) noexcept;
 }
 

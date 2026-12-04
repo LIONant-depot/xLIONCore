@@ -51,6 +51,7 @@ void XecsPlugin_RegisterSystems(xecs::game_mgr::instance& GameMgr) noexcept
         , xlioncore::physics::physics_dynamics
         , xlioncore::physics::physics_body
         , xlioncore::physics::physics_joint
+        , xlioncore::physics::character_controller
         , xlioncore::demo_share
         >();
 
@@ -116,6 +117,7 @@ namespace xlioncore::physics
                   if (b3Shape_IsSensor(S)) return -1.0f;
                   const auto B = b3Shape_GetBody(S);
                   if (b3Body_GetUserData(B) == nullptr) return -1.0f;     // (a ragdoll's body - its held pelvis is kinematic: every body without an entity)
+                  if (b3Shape_GetFilter(S).categoryBits == kCarrierCategoryBit) return -1.0f;     // (a carrier capsule: not ground)
                   auto& c = *static_cast<ctx*>(p); if (F < c.m_F) { c.m_Shape = S; c.m_P = P; c.m_N = N; c.m_F = F; }
                   return F;
               }, &C);
@@ -176,7 +178,7 @@ namespace xlioncore::physics
         auto* pSystem = pGame ? pGame->m_pPhysics : nullptr;
         if (!pSystem) return Out;
         const auto H = physics::CastShapeClosest(pSystem->m_Backend.World(), Origin, query_shape::Sphere(Radius), Translation, b3DefaultQueryFilter()
-            , [](b3ShapeId S) { return b3Body_GetUserData(b3Shape_GetBody(S)) == nullptr; });     // (a ragdoll's bodies, its held kinematic pelvis too, are not ground)
+            , [](b3ShapeId S) { return b3Body_GetUserData(b3Shape_GetBody(S)) == nullptr || b3Shape_GetFilter(S).categoryBits == kCarrierCategoryBit; });     // (a ragdoll's bodies, its held kinematic pelvis too, are not ground)
         if (!H.m_bHit) return Out;
         Out = { true, H.m_Point, H.m_Normal, H.m_Fraction, static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(b3Body_GetUserData(b3Shape_GetBody(H.m_Shape)))) };
         return Out;
@@ -322,6 +324,7 @@ namespace xlioncore::physics
         xanimation::ragdoll_runtime_settings Set;
         Set.m_Box.m_PassiveStiffness = Params.m_PassiveStiffness; Set.m_Box.m_FrictionFactor = Params.m_FrictionFactor; Set.m_Box.m_JointHertz = Params.m_JointHertz;
         Set.m_Size = Params.m_Size;
+        Set.m_Box.m_Friction = 1.5f; if (const char* e = std::getenv("XLION_RAGDOLL_FRICTION"); e && *e) Set.m_Box.m_Friction = float(std::atof(e));     /* (1.5 by default 2026-12-03: part of the best set; without it flat pops 2.7 -> 5.0) */     // (2026-12-03 night experiment: the bodies' friction, default 0.6 (Box3D mixes sqrt(a b) with the ground's 0.6) - held hips leave the feet little weight to grip with)
         p->m_Runtime = xanimation::ActivateRagdoll(pSystem->m_Backend.World(), p->m_Graph, RestModel, BonePrev, BoneCur, Dt, Filter, Set); p->OpenStepLog();
         if (pNote) *pNote = p->m_Runtime.m_Note;
         pSystem->m_Ragdolls.push_back(std::move(p));
@@ -342,7 +345,27 @@ namespace xlioncore::physics
     void PoseRagdoll( const ragdoll& R, const xanimation::skeleton_view& Skel, float Alpha, std::span<const xanimation::rigid> Animated, std::span<xanimation::rigid> Out ) noexcept
     {
         xanimation::PoseRagdollBones(R.m_Runtime, Skel, std::clamp(Alpha, 0.0f, 1.0f), Animated, Out);
+        // DRAWN TOE OUT OF THE GROUND (Tomas 2026-12-02 18:12Z "our feet our under the floor"): the toes have no body - they ride the foot body
+        // with the clip's bend, so when the foot body rolls further than the clip (toe-off, a knock) the toe tip went under the floor. Each toe
+        // with a ground height (SetRagdollToeGround) is turned about the horizontal across it until its tip (0.35 of foot-to-toe along the
+        // toe's long axis) is 4 mm over that ground; at most 0.9 rad; only ever lifts.
+        for (const auto& [t, Gy] : R.m_ToeGround)
+        {
+            if (t < 0 || std::size_t(t) >= Out.size() || std::size_t(t) >= Skel.m_Parent.size()) continue;
+            const int f = Skel.m_Parent[std::size_t(t)]; if (f < 0) continue;
+            auto& T = Out[std::size_t(t)];
+            const float L = 0.35f * (T.m_P - Out[std::size_t(f)].m_P).Length(); if (L < 1e-4f) continue;
+            const auto D = T.m_Q * xmath::fvec3(0, 1, 0);
+            const float Sink = Gy + 0.004f - (T.m_P + D * L).m_Y; if (Sink <= 0) continue;
+            auto Ax = D.Cross(xmath::fvec3(0, 1, 0)); const float al = Ax.Length(); if (al < 1e-4f) continue; Ax = Ax * (1.0f / al);
+            const float A = std::min(0.9f, std::asin(std::clamp(Sink / L, 0.0f, 1.0f)));
+            auto Turn = [&](float a) { const float s = std::sin(0.5f * a); return xmath::fquat(Ax.m_X * s, Ax.m_Y * s, Ax.m_Z * s, std::cos(0.5f * a)); };
+            const float a = (Turn(A) * D).m_Y >= (Turn(-A) * D).m_Y ? A : -A;
+            T.m_Q = (Turn(a) * T.m_Q).NormalizeCopy();
+        }
     }
+
+    void SetRagdollToeGround( ragdoll& R, std::span<const std::pair<int, float>> ToeGround ) noexcept { R.m_ToeGround.assign(ToeGround.begin(), ToeGround.end()); }
 
     void RagdollStats( const ragdoll& R, ragdoll_stats& Out ) noexcept
     {
@@ -379,12 +402,8 @@ namespace xlioncore::physics
         }
         if (!P.m_bSupported && !Box.m_Bodies.empty() && b3Body_GetType(Box.m_Bodies[0]) == b3_kinematicBody && R.m_nTrack > 0)
             b3Body_SetType(Box.m_Bodies[0], b3_dynamicBody);     // (R211: support taken away while tracking - a fall: the root is a body again)
-        if (P.m_bSupported)
-        {
-            const auto Root = Box.m_Bodies[0];
-            if (b3Body_GetType(Root) != b3_kinematicBody) b3Body_SetType(Root, b3_kinematicBody);
-            b3Body_SetTargetTransform(Root, b3MakeWorldTransform(xanimation::ToB3(Cur[0])), Dt, true);
-        }
+        if (!P.m_bSupported) R.FreePelvisYield();             // (the yielding pelvis's pull goes with the support)
+        if (P.m_bSupported) R.HoldRoot(Cur[0], Dt);           // (kinematic, or XLION_RAGDOLL_YIELD_PELVIS: a capped pull of a dynamic root)
         // XLION_RAGDOLL_NO_SELF=1 (a narrowing experiment): the ragdoll's bodies stop colliding with each other (one negative group)
         static const bool s_bNoSelf = [] { char* p = nullptr; std::size_t n = 0; const bool b = _dupenv_s(&p, &n, "XLION_RAGDOLL_NO_SELF") == 0 && p && *p && *p != '0'; std::free(p); return b; }();
         if ((s_bNoSelf || P.m_bNoSelf) && R.m_nTrack == 0 && R.m_StepN == 0)
@@ -431,14 +450,16 @@ namespace xlioncore::physics
         }
         else
         {
+            static const bool s_StreamF = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TARGET_STREAM"); return e && *e == '1'; }();
+            if (!(s_StreamF && !R.m_Stream.empty()))     // (item 167: while the stream runs, the frame call writes no drive target - physics consumes the stream)
             xanimation::SetTrackingTargets(Box, G, Cur, P.m_Gain, P.m_Damping, Prev, Dt, P.m_FeedForward, 9.81f, P.m_JointTone, P.m_MuscleCap, P.m_SpringCap);
             R.m_BalAnim.clear();
         }
         // (these were inside the comment above since ba5b7b2 - never set: the replay, MeasureTracking and the per-step support read them)
         R.m_TrackTone.assign(P.m_JointTone.begin(), P.m_JointTone.end()); R.m_TrackPrev = Prev; R.m_TrackGain = P.m_Gain; R.m_TrackDamping = P.m_Damping; R.m_TrackFF = P.m_FeedForward; R.m_TrackDt = Dt; R.m_bTrackSupported = P.m_bSupported;
         R.m_TrackMuscleCap = P.m_MuscleCap; R.m_TrackSpringCap = P.m_SpringCap;
-        R.m_StepCur.clear();
-        R.m_TrackTarget = Cur;              // (the steps until the next call pull toward these: ragdoll::MeasureTracking measures each)
+        { static const bool s_StreamT = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TARGET_STREAM"); return e && *e == '1'; }();
+          if (!(s_StreamT && !R.m_Stream.empty())) { R.m_StepCur.clear(); R.m_TrackTarget = Cur; } }     // (item 167: no frame-side target or history while the stream runs)              // (the steps until the next call pull toward these: ragdoll::MeasureTracking measures each)
         R.m_TrackGravityFF = P.m_bSupported ? 0.0f : P.m_GravityFF;
         R.m_RootAssist = P.m_bSupported ? 0.0f : P.m_RootAssist;
         // What the steps since the last call measured: per joint (returned) and per body in the world; -1 when no step ran since
@@ -722,6 +743,13 @@ namespace xlioncore::physics
         return true;
     }
 
+    float RagdollMaxJointStretch( const ragdoll& R, int& OutJoint ) noexcept
+    {
+        float Mx = 0; OutJoint = -1; const auto& J = R.m_Runtime.m_Box.m_Joints;
+        for (std::size_t j = 0; j < J.size(); ++j) if (b3Joint_IsValid(J[j])) { const float s = b3Joint_GetLinearSeparation(J[j]); if (s > Mx) { Mx = s; OutJoint = int(j); } }
+        return Mx;
+    }
+
     void ReleaseRagdollPull( ragdoll& R ) noexcept
     {
         if (b3Joint_IsValid(R.m_PullJoint)) b3DestroyJoint(R.m_PullJoint, true);
@@ -738,12 +766,33 @@ namespace xlioncore::physics
         for (int k = 0; k < n; ++k)
         {
             if (b3Shape_GetFilter(Sh[k]).maskBits == 0) continue;       // (mass only: touches nothing)
-            const b3AABB A = b3Shape_GetAABB(Sh[k]);
+            // (EXACT, 2026-12-03: b3Shape_GetAABB is the broadphase's fat box - a standing foot read 15 cm under the floor)
+            const b3Transform Tf = b3Body_GetTransform(B[std::size_t(iBody)]); b3AABB A = b3Shape_GetAABB(Sh[k]);
+            switch (b3Shape_GetType(Sh[k]))
+            {
+            case b3_sphereShape:  { const auto S = b3Shape_GetSphere(Sh[k]);  A = b3ComputeSphereAABB(&S, Tf); break; }
+            case b3_capsuleShape: { const auto C = b3Shape_GetCapsule(Sh[k]); A = b3ComputeCapsuleAABB(&C, Tf); break; }
+            case b3_hullShape:    { if (const auto* H = b3Shape_GetHull(Sh[k])) A = b3ComputeHullAABB(H, Tf); break; }
+            default: break;
+            }
             const xmath::fvec3 Lo(float(A.lowerBound.x), float(A.lowerBound.y), float(A.lowerBound.z)), Hi(float(A.upperBound.x), float(A.upperBound.y), float(A.upperBound.z));
             if (!bAny) { Min = Lo; Max = Hi; bAny = true; }
             else { Min = xmath::fvec3(std::min(Min.m_X, Lo.m_X), std::min(Min.m_Y, Lo.m_Y), std::min(Min.m_Z, Lo.m_Z)); Max = xmath::fvec3(std::max(Max.m_X, Hi.m_X), std::max(Max.m_Y, Hi.m_Y), std::max(Max.m_Z, Hi.m_Z)); }
         }
         return bAny;
+    }
+
+    bool RagdollTakeHitImpulse( ragdoll& R, xmath::fvec3& Out ) noexcept
+    {   Out = R.m_HitOut; R.m_HitOut = xmath::fvec3(0, 0, 0); return Out.LengthSq() > 1e-8f; }
+    int RagdollBodyContacts( const ragdoll& R, int iBody, float& NormalImpulse, float& MinSeparation ) noexcept
+    {
+        NormalImpulse = 0; MinSeparation = 1e9f;
+        const auto& B = R.m_Runtime.m_Box.m_Bodies;
+        if (iBody < 0 || iBody >= int(B.size()) || !b3Body_IsValid(B[std::size_t(iBody)])) return 0;
+        b3ContactData C[16]; const int n = b3Body_GetContactData(B[std::size_t(iBody)], C, 16); int nP = 0;
+        for (int i = 0; i < n; ++i) for (int m = 0; m < C[i].manifoldCount; ++m) for (int p = 0; p < C[i].manifolds[m].pointCount; ++p)
+        { const auto& Pt = C[i].manifolds[m].points[p]; ++nP; NormalImpulse += Pt.normalImpulse; MinSeparation = std::min(MinSeparation, Pt.separation); }
+        return nP;
     }
 
     void RagdollDriveLoad( const ragdoll& R, std::vector<float>& Load ) noexcept
@@ -767,6 +816,22 @@ namespace xlioncore::physics
 
     void SetRagdollStepTargets( ragdoll& R, std::span<const std::vector<xanimation::rigid>> BoneWorlds ) noexcept
     {
+        static const bool s_Stream = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TARGET_STREAM"); return e && *e == '1'; }();
+        if (s_Stream)
+        {   // (item 167: the list's first entry is the pose one step before; the rest are the coming ticks from R.m_Tick on - tagged, not popped)
+            const auto& G = R.m_Graph; std::vector<std::vector<xanimation::rigid>> L; L.reserve(BoneWorlds.size());
+            for (const auto& W : BoneWorlds)
+            {   std::vector<xanimation::rigid> Cur(G.m_Bodies.size());
+                for (std::size_t i = 0; i < G.m_Bodies.size(); ++i) { const auto b = std::size_t(G.m_Bodies[i].m_Bone); if (b >= W.size()) return; Cur[i] = xanimation::BodyFromBone(W[b], G.m_Bodies[i]); }
+                L.push_back(std::move(Cur));
+            }
+            if (L.size() < 2) return;
+            L.erase(L.begin()); R.m_Stream = std::move(L); R.m_StreamFirst = R.m_Tick;
+            return;
+        }
+        // (the last STEP's target, before the list is rebuilt: ApplySupport leaves it in m_StepPrev. m_TrackTarget is NOT it here - TrackRagdoll,
+        //  called earlier this frame, overwrote it with the frame's own pose; anchoring the blend to that left a ~10 mm jump, PhysX-port thread 2026-12-04)
+        const std::vector<xanimation::rigid> LastStep = R.m_StepPrev.size() == R.m_Graph.m_Bodies.size() ? R.m_StepPrev : R.m_TrackTarget;
         const auto& G = R.m_Graph; R.m_StepCur.clear(); R.m_StepPrev.clear();
         for (const auto& W : BoneWorlds)
         {
@@ -776,6 +841,33 @@ namespace xlioncore::physics
             R.m_StepCur.push_back(std::move(Cur));
         }
         if (!R.m_StepCur.empty()) { R.m_StepPrev = std::move(R.m_StepCur.front()); R.m_StepCur.erase(R.m_StepCur.begin()); }     // (the first is the pose one step before the first coming step)
+        // CONTINUOUS ACROSS FRAMES (the Manager 2026-12-04 13:15Z; record item 158): each frame resamples all its step poses, and the new 'pose one
+        // step before' differed from the target the last step actually used by ~14 mm (IK, planner and carrier extrapolation re-evaluated) - a
+        // jump at every frame boundary. With XLION_RAGDOLL_STEP_BLEND = n steps (0: off) the offset from the new 'before' pose to the last used
+        // target is added to the new list and fades out over n steps: the first step continues exactly where the last one ended.
+        {   static const int s_Blend = [] { const char* e = xanimation::Env("XLION_RAGDOLL_STEP_BLEND"); return e && *e ? std::atoi(e) : 0; }();
+            if (s_Blend > 0 && LastStep.size() == R.m_StepPrev.size() && !R.m_StepPrev.empty())
+            {   const std::size_t nB = R.m_StepPrev.size();
+                std::vector<xmath::fvec3> DP(nB); std::vector<xmath::fquat> DQ(nB);
+                for (std::size_t b = 0; b < nB; ++b) { DP[b] = LastStep[b].m_P - R.m_StepPrev[b].m_P; DQ[b] = (LastStep[b].m_Q * R.m_StepPrev[b].m_Q.ConjugateCopy()).NormalizeSafeCopy(); }
+                const std::vector<xanimation::rigid> Prev0 = R.m_StepPrev;     // (the new list's own 'before' pose: the follower's velocity at the junction)
+                R.m_StepPrev = LastStep;
+                // (v4, item 164: XLION_RAGDOLL_STEP_FOLLOW=1 - a critically damped follower on the position offset: it starts at the anchor with the
+                //  offset's own VELOCITY carried (the last used step's velocity minus the new list's at the junction), so position and velocity are both
+                //  continuous at a frame boundary, then the offset decays as x'' = -w^2 x - 2 w x' with w = 1 / (n h); rotations keep v3's fade)
+                static const bool s_Follow = [] { const char* e = xanimation::Env("XLION_RAGDOLL_STEP_FOLLOW"); return e && *e == '1'; }();
+                std::vector<xmath::fvec3> OV(nB, xmath::fvec3(0, 0, 0)); std::vector<xmath::fvec3> O(DP);
+                const float h = R.m_StepDt > 0 ? R.m_StepDt : 1.0f / 60.0f, Wn = 1.0f / (float(s_Blend) * h);
+                if (s_Follow && R.m_StepUsedBefore.size() == nB && !R.m_StepCur.empty())
+                    for (std::size_t b = 0; b < nB; ++b) OV[b] = (LastStep[b].m_P - R.m_StepUsedBefore[b].m_P) * (1.0f / h) - (R.m_StepCur[0][b].m_P - Prev0[b].m_P) * (1.0f / h);
+                for (std::size_t k = 0; k < R.m_StepCur.size(); ++k)
+                {   const float w = std::exp(-float(k + 1) / float(s_Blend));
+                    if (s_Follow) for (std::size_t b = 0; b < nB; ++b) { OV[b] = OV[b] + (O[b] * (-Wn * Wn) - OV[b] * (2.0f * Wn)) * h; O[b] = O[b] + OV[b] * h; }
+                    if (!s_Follow && w < 1e-3f) break;
+                    for (std::size_t b = 0; b < nB && b < R.m_StepCur[k].size(); ++b) { auto& T = R.m_StepCur[k][b]; T.m_P = T.m_P + (s_Follow ? O[b] : DP[b] * w); T.m_Q = (xmath::fquat::fromIdentity().Slerp(DQ[b], w) * T.m_Q).NormalizeSafeCopy(); }
+                }
+            }
+        }
     }
 
     void SetRagdollEffectors( ragdoll& R, std::span<const ragdoll_effector> E ) noexcept

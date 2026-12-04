@@ -73,6 +73,13 @@ namespace xlioncore::physics
         bool                    m_bCrouched       = false;      // (runtime) the capsule is short now
         float                   m_StandTop        = 0;          // (runtime) the upper sphere centre's height when standing
         float                   m_PushForce       = 0;
+        // look-ahead (Tomas 2026-12-04 08:33Z: "look ahead and procedural animations like when turning in place"), read only: where the
+        // capsule will be at +0.2 / +0.4 / +0.6 / +1.0 s if the input stays as it is - the drive's own model (accelerations, the soft drive
+        // along, firm across, braking, the ground's velocity) - with Y the ground's height there (a probe), and that ground's slope (deg)
+        xmath::fvec3            m_Predict02 {0, 0, 0}, m_Predict04 {0, 0, 0}, m_Predict06 {0, 0, 0}, m_Predict10 {0, 0, 0};
+        float                   m_PredictSlope02 = 0, m_PredictSlope04 = 0, m_PredictSlope06 = 0, m_PredictSlope10 = 0;
+        float                   m_TurnAngle       = 0;          // deg: from the way it last moved to the way it is asked to go (atan2 of cross.y, dot)
+        xmath::fvec3            m_LastHeading     {0, 0, 1};    // (runtime) the way it last moved (over 0.3 m/s)
         float                   m_BodyMass        = 0;          // kg: the body's mass as the solver has it (read only)          // N: the feet's horizontal push this step (read only)      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
         xmath::fvec3            m_TakeoffVelocity {0, 0, 0};    // the ground's velocity when it left it: air control is relative to it (a jump off a moving platform keeps its speed)      // a scripted jump (Player off): jumps once when grounded, then clears
         bool                    m_bLocked         = false;
@@ -110,6 +117,15 @@ namespace xlioncore::physics
         , obj_member<"Grounded", &character_controller::m_bGrounded, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"PushForce", &character_controller::m_PushForce, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"N: the feet's horizontal push this step (at most the grip: MaxPushForce, the ground's friction x ShoeGrip x the weight)">>
         , obj_member<"BodyMass", &character_controller::m_BodyMass, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"kg: the capsule's mass as the solver has it (PhysicsDynamics.Mass should be it)">>
+        , obj_member<"Predict02", &character_controller::m_Predict02, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Look-ahead: where it will be in 0.2 s if the input stays (Y: the ground's height there)">>
+        , obj_member<"Predict04", &character_controller::m_Predict04, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Look-ahead: in 0.4 s (Y: the ground there)">>
+        , obj_member<"Predict06", &character_controller::m_Predict06, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Look-ahead: in 0.6 s (Y: the ground there)">>
+        , obj_member<"Predict10", &character_controller::m_Predict10, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Look-ahead: in 1.0 s (Y: the ground there)">>
+        , obj_member<"PredictSlope02", &character_controller::m_PredictSlope02, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"PredictSlope04", &character_controller::m_PredictSlope04, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"PredictSlope06", &character_controller::m_PredictSlope06, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
+        , obj_member<"PredictSlope10", &character_controller::m_PredictSlope10, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"deg: the ground's slope under each look-ahead point (90: no ground found - an edge)">>
+        , obj_member<"TurnAngle", &character_controller::m_TurnAngle, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"deg: from the way it last moved to the way it is asked to go (the yaw that turns the heading onto the stick, about +Y): a big one at low speed is a turn in place">>
         , obj_member<"Sliding", &character_controller::m_bSliding, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"On ground steeper than SlopeLimit: no support and no control - it slides (the animation should not walk into it)">>
         , obj_member<"Velocity", &character_controller::m_Velocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"GroundVelocity", &character_controller::m_GroundVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground body's velocity under it (a moving platform)">>
@@ -385,6 +401,41 @@ namespace xlioncore::physics
         if (C.m_bGrounded && bGroundDynamic)                         // (two-way: what holds it up and pushes it presses on the ground body)
             b3Body_ApplyForce(Ground, b3Vec3{ -Force.x, -Force.y, -Force.z }, H.m_Point, true);
         if (Fd.x != 0 || Fd.y != 0 || Fd.z != 0) b3Body_ApplyForceToCenter(Body, Fd, true);     // (air resistance: it pushes on the air, not on the ground)
+
+        // look-ahead: the drive's model run forward 1 s in 50 ms steps with the input held (no slopes, no contacts: a plan, not a simulation)
+        {
+            const xmath::fvec3 Bv = C.m_bGrounded ? C.m_GroundVelocity : C.m_TakeoffVelocity;
+            xmath::fvec3 Vr(V.x - Bv.m_X, 0, V.z - Bv.m_Z), Pp(float(O.x), 0, float(O.z));
+            const xmath::fvec3 Wv = C.m_WantedVelocity; const float Wl = Wv.Length(); const bool bIn = Wl > 1e-3f;
+            const float h = 0.05f, Ain = (bInput ? C.m_MaxAcceleration : C.m_BrakingDeceleration) * (C.m_bGrounded ? 1.0f : C.m_AirControl);
+            xmath::fvec3* Out[4] = { &C.m_Predict02, &C.m_Predict04, &C.m_Predict06, &C.m_Predict10 }; float* Sl[4] = { &C.m_PredictSlope02, &C.m_PredictSlope04, &C.m_PredictSlope06, &C.m_PredictSlope10 };
+            const int Mark[4] = { 4, 8, 12, 20 }; int k = 0;
+            for (int i = 1; i <= 20; ++i)
+            {
+                xmath::fvec3 Dv2 = Wv - Vr, A2 = Dv2 * (1.0f / h);
+                if (bIn) { const xmath::fvec3 Wd = Wv * (1.0f / Wl); const float Al = Dv2.Dot(Wd); A2 = A2 - Wd * (Al / h) + Wd * (Al * std::min(C.m_DriveGain, 1.0f / h)); }
+                if (const float An = A2.Length(); An > Ain) A2 = A2 * (Ain / An);
+                if (C.m_bSliding || C.m_StaggerLeft > (i - 1) * h) A2 = xmath::fvec3(0, 0, 0);
+                Vr = Vr + A2 * h; Pp = Pp + (Vr + xmath::fvec3(Bv.m_X, 0, Bv.m_Z)) * h;
+                if (i == Mark[k])
+                {   // the ground there: a ray down from a step over the capsule's bottom
+                    details::ground_hit G; G.m_Self = Body; for (int j = 0; j < H.m_nSkip; ++j) G.m_Skip[j] = H.m_Skip[j]; G.m_nSkip = H.m_nSkip;
+                    const float Y0 = float(O.y) + Bottom - C.m_RideGap + C.m_MaxStepHeight + 0.05f;
+                    b3World_CastRay(b3Body_GetWorld(Body), b3Pos{ Pp.m_X, Y0, Pp.m_Z }, b3Vec3{ 0, -(C.m_MaxStepHeight + 2.0f), 0 }, F, details::CharacterRay, &G);
+                    const bool bG = B3_IS_NON_NULL(G.m_Shape);
+                    *Out[k] = xmath::fvec3(Pp.m_X, bG ? float(G.m_Point.y) : Y0 - C.m_MaxStepHeight - 2.0f, Pp.m_Z);
+                    *Sl[k] = bG ? std::acos(std::clamp(G.m_Normal.y, -1.0f, 1.0f)) * 57.29578f : 90.0f;
+                    ++k;
+                }
+            }
+            // the turn asked for: from the way it last moved (kept while it stands, so a turn in place shows) to the stick's way
+            const float Hv = std::sqrt(Vr.m_X * Vr.m_X + Vr.m_Z * Vr.m_Z), Hn = std::sqrt((V.x - Bv.m_X) * (V.x - Bv.m_X) + (V.z - Bv.m_Z) * (V.z - Bv.m_Z));
+            (void)Hv;
+            if (Hn > 0.3f) C.m_LastHeading = xmath::fvec3((V.x - Bv.m_X) / Hn, 0, (V.z - Bv.m_Z) / Hn);
+            if (bIn)
+            {   const xmath::fvec3 Hd = C.m_LastHeading; const float Cr = Hd.m_Z * Wv.m_X - Hd.m_X * Wv.m_Z, Dt2 = Hd.m_X * Wv.m_X + Hd.m_Z * Wv.m_Z; C.m_TurnAngle = std::atan2(Cr, Dt2) * 57.29578f; }
+            else C.m_TurnAngle = 0;
+        }
     }
 }
 

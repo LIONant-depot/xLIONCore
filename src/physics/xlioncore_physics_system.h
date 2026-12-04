@@ -19,6 +19,7 @@
 #include "../transform/xlioncore_transform.h"
 #include "../tags/xlioncore_tags.h"
 #include "../game/xlioncore_game.h"
+#include "xlioncore_physics_api.h"
 #include "../transform/xlioncore_locomotion.h"
 #include "../resources/xlioncore_resources_api.h"
 #include "plugins/xgeom_static.plugin/source/xgeom_static.h"
@@ -317,7 +318,7 @@ namespace xlioncore::physics
                 if (C.m_bPlayer)                                    // (the host's follow camera orbits the player's capsule, animation or not)
                 {
                     const b3Pos P = b3Body_GetPosition(Body.m_BodyId);
-                    pGame->m_PlayerPos[0] = float(P.x); pGame->m_PlayerPos[1] = float(P.y); pGame->m_PlayerPos[2] = float(P.z); pGame->m_bPlayerPos = true;
+                    const float Pos[3]{ float(P.x), float(P.y), float(P.z) }; SetPlayerPosition(pGame, Pos);     // (outside the game struct: a member there broke Game/module tests, 2026-12-04)
                 }
             });
         }

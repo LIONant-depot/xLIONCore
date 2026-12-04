@@ -28,6 +28,13 @@
 
 namespace xlioncore::physics
 {
+    // The player's position (world) for the host's follow camera, kept per game instance OUTSIDE the shared xlioncore::game struct (a member
+    // there changed its layout and broke Game/module tests at the land, 2026-12-04): the systems that know where the player is call
+    // SetPlayerPosition each frame; the host reads it with GetPlayerPosition (false: none set since the last ClearPlayerPosition).
+    XLIONCORE_API void SetPlayerPosition( const void* pGame, const float (&Position)[3] ) noexcept;
+    XLIONCORE_API bool GetPlayerPosition( const void* pGame, float (&Out)[3] ) noexcept;
+    XLIONCORE_API void ClearPlayerPosition( const void* pGame ) noexcept;
+
     // Teleports a DYNAMIC body's pose directly (position + rotation), zeroing linear/angular
     // velocity - a teleport has no implied motion, same semantic as Unity's Rigidbody.position
     // setter or Unreal's SetActorLocation on a simulating body. Returns false (no-op) if Entity has

@@ -329,6 +329,16 @@ namespace xlioncore::physics
             auto Set = Search(Q);
             Foreach(Set, [&](const xecs::component::entity& Entity, physics_joint& J) noexcept
             {
+                if (!Entity.isZombie() && J.m_BreakForce > 0 && B3_IS_NON_NULL(J.m_JointId) && b3Joint_IsValid(J.m_JointId))
+                {   // BreakForce: the force it carried last step past the limit - it is gone (SyncJoints leaves a broken joint unmade)
+                    const b3Vec3 F = b3Joint_GetConstraintForce(J.m_JointId);
+                    if (std::sqrt(F.x * F.x + F.y * F.y + F.z * F.z) > J.m_BreakForce)
+                    {
+                        b3Joint_WakeBodies(J.m_JointId); b3DestroyJoint(J.m_JointId, true); J.m_JointId = b3_nullJointId; J.m_bBroken = true;
+                        std::printf("[Physics] joint of entity 0x%llX broke (%.0f N past its BreakForce %.0f N)%c", static_cast<unsigned long long>(Entity.m_Value), std::sqrt(F.x * F.x + F.y * F.y + F.z * F.z), J.m_BreakForce, 10); std::fflush(stdout);
+                        return;
+                    }
+                }
                 if (Entity.isZombie() || !J.m_bPingPong || !J.m_EnableMotor || !J.m_EnableLimit || !b3Joint_IsValid(J.m_JointId)) return;
                 const float Margin = 0.02f * std::max(1e-3f, J.m_UpperLimit - J.m_LowerLimit);
                 const bool bPrismatic = J.m_Kind == physics_joint::kind::PRISMATIC;
@@ -587,7 +597,7 @@ namespace xlioncore::physics
             auto  Set     = Search(Query);
             Foreach(Set, [&](const xecs::component::entity& Entity, const xlioncore::transform& T, const physics_body& Body, physics_joint& J) noexcept
             {
-                if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId)) return;
+                if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId) || J.m_bBroken) return;
                 const bool bAlive = B3_IS_NON_NULL(J.m_JointId) && b3Joint_IsValid(J.m_JointId);
                 const auto Hash   = J.Hash();
                 if (bAlive && Hash == J.m_BuiltHash) return;

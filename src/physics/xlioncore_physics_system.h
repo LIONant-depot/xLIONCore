@@ -106,6 +106,7 @@ namespace xlioncore::physics
         // sample; the drives' history is a ring of what physics consumed (tick, pose); an epoch starts on a reset (activation, a teleport) and clears it.
         std::vector<std::vector<xanimation::rigid>> m_Stream; std::uint64_t m_StreamFirst = 0, m_Tick = 0; std::uint32_t m_Epoch = 0;
         std::array<std::vector<xanimation::rigid>, 4> m_Ring; std::array<std::uint64_t, 4> m_RingTick{}; int m_RingN = 0;     // (newest at (m_RingN - 1) & 3)
+        std::vector<xmath::fvec3> m_InP; std::vector<xmath::fquat> m_InQ;     // (STREAM_INERT, item 170: the offset old - new carried from a changed list, faded per tick)
         std::uint64_t m_StreamMiss = 0, m_StreamHeld = 0, m_StreamTicks = 0;     // (ticks with no sample of their own / holding the last; reported)
         xmath::fvec3 m_HitOut{0, 0, 0};     // (record item 137: the thrown props' impulse on her bodies since it was last taken - RagdollTakeHitImpulse)
         float m_PinMlp = 1, m_TraceT = 0;     // (2026-12-03 night; PuppetMaster BehaviourPuppet: a hit drops the pin - the body yields to the world - and it regains at XLION_RAGDOLL_PIN_REGAIN /s)
@@ -504,9 +505,15 @@ namespace xlioncore::physics
                     if (Tk < R.m_StreamFirst) ++R.m_StreamMiss;
                     if (idx >= R.m_Stream.size()) { idx = R.m_Stream.size() - 1; ++R.m_StreamHeld; }
                     R.m_StepCur.assign(1, R.m_Stream[idx]);
+                    {   static const float s_Inert = [] { const char* e = xanimation::Env("XLION_RAGDOLL_STREAM_INERT"); return e && *e ? float(std::atof(e)) : 0.0f; }();     // (item 170: a planner change is faded in over ~s_Inert s, not taken in one tick)
+                        if (s_Inert > 0 && R.m_InP.size() == R.m_StepCur[0].size())
+                        {   const float k = std::exp(-Dt / s_Inert);
+                            for (std::size_t b = 0; b < R.m_InP.size(); ++b)
+                            {   R.m_InP[b] = R.m_InP[b] * k; R.m_InQ[b] = xmath::fquat::Slerp(xmath::fquat::fromIdentity(), R.m_InQ[b], k);
+                                auto& C = R.m_StepCur[0][b]; C.m_P = C.m_P + R.m_InP[b]; C.m_Q = (R.m_InQ[b] * C.m_Q).NormalizeSafeCopy(); } } }
                     const int iL = (R.m_RingN - 1) & 3;
                     if (R.m_RingN > 0 && R.m_Ring[std::size_t(iL)].size() == R.m_StepCur[0].size() && (R.m_Ring[std::size_t(iL)][0].m_P - R.m_StepCur[0][0].m_P).Length() > 1.0f)
-                    {   R.m_RingN = 0; ++R.m_Epoch; std::printf("[TargetStream] epoch %u: the root target jumped over 1 m at tick %llu (a teleport): history cleared%c", R.m_Epoch, (unsigned long long)Tk, 10); }
+                    {   R.m_RingN = 0; ++R.m_Epoch; R.m_InP.clear(); R.m_InQ.clear(); std::printf("[TargetStream] epoch %u: the root target jumped over 1 m at tick %llu (a teleport): history cleared%c", R.m_Epoch, (unsigned long long)Tk, 10); }
                     R.m_StepPrev = R.m_RingN > 0 ? R.m_Ring[std::size_t(iL)] : R.m_StepCur[0];     // (history = what physics consumed last tick)
                     R.m_Ring[std::size_t(R.m_RingN & 3)] = R.m_StepCur[0]; R.m_RingTick[std::size_t(R.m_RingN & 3)] = Tk; ++R.m_RingN;
                     if ((R.m_StreamTicks % 600) == 0) { std::printf("[TargetStream] %llu ticks: %llu before their list, %llu past its end (held)%c", (unsigned long long)R.m_StreamTicks, (unsigned long long)R.m_StreamMiss, (unsigned long long)R.m_StreamHeld, 10); std::fflush(stdout); }

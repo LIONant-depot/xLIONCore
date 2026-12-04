@@ -814,6 +814,7 @@ namespace xlioncore::physics
         return M;
     }
 
+    std::uint64_t RagdollNextTick( const ragdoll& R ) noexcept { return R.m_Tick; }
     void SetRagdollStepTargets( ragdoll& R, std::span<const std::vector<xanimation::rigid>> BoneWorlds ) noexcept
     {
         static const bool s_Stream = [] { const char* e = xanimation::Env("XLION_RAGDOLL_TARGET_STREAM"); return e && *e == '1'; }();
@@ -826,6 +827,28 @@ namespace xlioncore::physics
                 L.push_back(std::move(Cur));
             }
             if (L.size() < 2) return;
+            { static const bool s_Once = [] { const char* e = xanimation::Env("XLION_RAGDOLL_STREAM_ONCE"); return e && *e == '1'; }();     // (item 170: a tick's samples are set once - the first frame after a tick; the later frames of the same tick no longer re-sample it)
+              if (s_Once && !R.m_Stream.empty() && R.m_StreamFirst == R.m_Tick) return; }
+            { static const bool s_Dis = [] { const char* e = xanimation::Env("XLION_RAGDOLL_STREAM_DISAGREE"); return e && *e == '1'; }();     // (item 170: the new list against the old one for the SAME tick - a pose that is a pure function of time agrees; the gap is per-frame state)
+              if (s_Dis && !R.m_Stream.empty() && R.m_Tick >= R.m_StreamFirst && R.m_Tick - R.m_StreamFirst < R.m_Stream.size() && L.size() >= 2)
+              {   const auto& O = R.m_Stream[std::size_t(R.m_Tick - R.m_StreamFirst)]; const auto& N = L[1];
+                  if (O.size() == N.size() && !O.empty())
+                  {   std::printf("[StreamDisagree] tick %llu root %.2f mm rel", (unsigned long long)R.m_Tick, 1000.0f * (N[0].m_P - O[0].m_P).Length());
+                      for (std::size_t b = 1; b < N.size(); ++b) std::printf(" %.2f", 1000.0f * ((N[b].m_P - N[0].m_P) - (O[b].m_P - O[0].m_P)).Length());
+                      std::printf("%c", 10); } } }
+            {   static const float s_Inert = [] { const char* e = xanimation::Env("XLION_RAGDOLL_STREAM_INERT"); return e && *e ? float(std::atof(e)) : 0.0f; }();     // (item 170: the new list against the old one for this tick - the change becomes an offset that physics fades)
+                if (s_Inert > 0)
+                {   const std::size_t n = G.m_Bodies.size();
+                    if (R.m_InP.size() != n) { R.m_InP.assign(n, xmath::fvec3(0, 0, 0)); R.m_InQ.assign(n, xmath::fquat::fromIdentity()); }
+                    if (!R.m_Stream.empty() && R.m_Tick >= R.m_StreamFirst && R.m_Tick - R.m_StreamFirst < R.m_Stream.size())
+                    {   const auto& O = R.m_Stream[std::size_t(R.m_Tick - R.m_StreamFirst)]; const auto& N = L[1];
+                        if (O.size() == n && N.size() == n && (O[0].m_P - N[0].m_P).Length() < 0.5f)
+                            for (std::size_t b = 1; b < n; ++b)     // (v2: relative to the root - the root takes the new list at once; v1 held the whole body back from the carried root and it fell 3 runs in 4)
+                            {   R.m_InP[b] = (O[b].m_P - O[0].m_P) + R.m_InP[b] - (N[b].m_P - N[0].m_P);
+                                auto Q = (R.m_InQ[b] * O[b].m_Q) * N[b].m_Q.ConjugateCopy(); if (Q.m_W < 0) { Q.m_X = -Q.m_X; Q.m_Y = -Q.m_Y; Q.m_Z = -Q.m_Z; Q.m_W = -Q.m_W; }
+                                R.m_InQ[b] = Q.NormalizeSafeCopy(); }
+                        else { R.m_InP.assign(n, xmath::fvec3(0, 0, 0)); R.m_InQ.assign(n, xmath::fquat::fromIdentity()); }
+                    } } }
             L.erase(L.begin()); R.m_Stream = std::move(L); R.m_StreamFirst = R.m_Tick;
             return;
         }

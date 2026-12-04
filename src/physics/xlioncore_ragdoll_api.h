@@ -156,6 +156,7 @@ namespace xlioncore::physics
     // 2026-12-03 (R218/R219): the animated bone worlds one step before the first coming physics step, then one for each coming step (call after
     // TrackRagdoll, which clears them): [0] is the feed-forward's previous pose, step i pulls toward [i + 1]
     XLIONCORE_API void           SetRagdollToeGround( ragdoll& Ragdoll, std::span<const std::pair<int, float>> ToeGround ) noexcept;     // (per toe bone: the ground height under it; PoseRagdoll lifts the drawn toe out of it)
+    XLIONCORE_API std::uint64_t  RagdollNextTick( const ragdoll& Ragdoll ) noexcept;     // (item 170: the tick the next physics step consumes - the stream's clock)
     XLIONCORE_API void           SetRagdollStepTargets( ragdoll& Ragdoll, std::span<const std::vector<xanimation::rigid>> BoneWorlds ) noexcept;
     XLIONCORE_API float          RagdollMass( const ragdoll& Ragdoll ) noexcept;
     // R211 meters: a body's touching shapes' world box (exact for spheres, capsules and boxes along the world axes: a wall or floor face's

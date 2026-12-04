@@ -79,7 +79,11 @@ namespace xlioncore::physics
         xmath::fvec3            m_Predict02 {0, 0, 0}, m_Predict04 {0, 0, 0}, m_Predict06 {0, 0, 0}, m_Predict10 {0, 0, 0};
         float                   m_PredictSlope02 = 0, m_PredictSlope04 = 0, m_PredictSlope06 = 0, m_PredictSlope10 = 0;
         float                   m_TurnAngle       = 0;          // deg: from the way it last moved to the way it is asked to go (atan2 of cross.y, dot)
-        xmath::fvec3            m_LastHeading     {0, 0, 1};    // (runtime) the way it last moved (over 0.3 m/s)
+        xmath::fvec3            m_LastHeading     {0, 0, 1};
+        float                   m_PredictError10  = 0;          // m: how far (horizontally) it is now from where Predict10 said, 1.0 s ago (read only: the plan's own check)
+        std::array<xmath::fvec4, 10> m_PredRing{};              // (runtime) Predict10 every 0.1 s (w: seconds left until it is due)
+        int                     m_PredRingNext    = 0;
+        float                   m_PredRingClock   = 0;    // (runtime) the way it last moved (over 0.3 m/s)
         float                   m_BodyMass        = 0;          // kg: the body's mass as the solver has it (read only)          // N: the feet's horizontal push this step (read only)      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
         xmath::fvec3            m_TakeoffVelocity {0, 0, 0};    // the ground's velocity when it left it: air control is relative to it (a jump off a moving platform keeps its speed)      // a scripted jump (Player off): jumps once when grounded, then clears
         bool                    m_bLocked         = false;
@@ -125,6 +129,7 @@ namespace xlioncore::physics
         , obj_member<"PredictSlope04", &character_controller::m_PredictSlope04, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"PredictSlope06", &character_controller::m_PredictSlope06, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"PredictSlope10", &character_controller::m_PredictSlope10, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"deg: the ground's slope under each look-ahead point (90: no ground found - an edge)">>
+        , obj_member<"PredictError10", &character_controller::m_PredictError10, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"m: the look-ahead's own check - how far it is now from where Predict10 put it 1.0 s ago (horizontal)">>
         , obj_member<"TurnAngle", &character_controller::m_TurnAngle, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"deg: from the way it last moved to the way it is asked to go (the yaw that turns the heading onto the stick, about +Y): a big one at low speed is a turn in place">>
         , obj_member<"Sliding", &character_controller::m_bSliding, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"On ground steeper than SlopeLimit: no support and no control - it slides (the animation should not walk into it)">>
         , obj_member<"Velocity", &character_controller::m_Velocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
@@ -428,6 +433,11 @@ namespace xlioncore::physics
                     ++k;
                 }
             }
+            // the plan's own check: Predict10 kept every 0.1 s; when one comes due, how far it is from it now
+            for (auto& R : C.m_PredRing)
+                if (R.m_W > 0 && (R.m_W -= Dt) <= 0) C.m_PredictError10 = std::sqrt((R.m_X - float(O.x)) * (R.m_X - float(O.x)) + (R.m_Z - float(O.z)) * (R.m_Z - float(O.z)));
+            if ((C.m_PredRingClock += Dt) >= 0.1f)
+            { C.m_PredRingClock = 0; C.m_PredRing[C.m_PredRingNext] = xmath::fvec4(C.m_Predict10.m_X, C.m_Predict10.m_Y, C.m_Predict10.m_Z, 1.0f); C.m_PredRingNext = (C.m_PredRingNext + 1) % 10; }
             // the turn asked for: from the way it last moved (kept while it stands, so a turn in place shows) to the stick's way
             const float Hv = std::sqrt(Vr.m_X * Vr.m_X + Vr.m_Z * Vr.m_Z), Hn = std::sqrt((V.x - Bv.m_X) * (V.x - Bv.m_X) + (V.z - Bv.m_Z) * (V.z - Bv.m_Z));
             (void)Hv;

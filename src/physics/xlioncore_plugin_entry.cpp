@@ -878,7 +878,9 @@ namespace xlioncore::physics
             if (!bOk) { R.m_StepCur.clear(); return; }
             R.m_StepCur.push_back(std::move(Cur));
         }
-        if (!R.m_StepCur.empty()) { R.m_StepPrev = std::move(R.m_StepCur.front()); R.m_StepCur.erase(R.m_StepCur.begin()); }     // (the first is the pose one step before the first coming step)
+        if (!R.m_StepCur.empty()) { R.m_StepPrev = std::move(R.m_StepCur.front()); R.m_StepCur.erase(R.m_StepCur.begin()); }
+        {   static const bool s_LT = [] { const char* e = xanimation::Env("XLION_STEP_LIST_TRACE"); return e && *e == '1'; }();     // (item 213: each frame's list - the next tick and the feet bodies' target heights for its first 4 ticks; consecutive frames compared offline)
+            if (s_LT && R.m_StepCur.size() >= 4 && R.m_StepCur[0].size() > 8) { std::printf("[StepList] tick %llu", (unsigned long long)R.m_Tick); for (int k = 0; k < 4; ++k) std::printf(" | %.4f %.4f %.4f %.4f", R.m_StepCur[std::size_t(k)][7].m_P.m_Y, R.m_StepCur[std::size_t(k)][8].m_P.m_Y, R.m_StepCur[std::size_t(k)][7].m_P.m_Z, R.m_StepCur[std::size_t(k)][8].m_P.m_Z); std::printf("\n"); } }     // (the first is the pose one step before the first coming step)
         // CONTINUOUS ACROSS FRAMES (the Manager 2026-12-04 13:15Z; record item 158): each frame resamples all its step poses, and the new 'pose one
         // step before' differed from the target the last step actually used by ~14 mm (IK, planner and carrier extrapolation re-evaluated) - a
         // jump at every frame boundary. With XLION_RAGDOLL_STEP_BLEND = n steps (0: off) the offset from the new 'before' pose to the last used

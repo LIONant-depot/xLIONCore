@@ -518,6 +518,7 @@ namespace xlioncore::physics
                 if (!R.m_StepCur.empty() && !R.m_bWalk && R.m_TrackGravityFF <= 0 && !R.m_pPose && !R.m_pClip && Dt > 0 && R.m_StepCur.front().size() == R.m_Graph.m_Bodies.size())
                 {   // (per-step targets: this step's own pose - a slow frame's several steps no longer pull toward one stale pose)
                     auto Cur = std::move(R.m_StepCur.front()); R.m_StepCur.erase(R.m_StepCur.begin());
+                    if (!s_Stream) ++R.m_Tick;     // (item 213: the non-stream path counts its ticks too - the step-list trace keys each list by the tick it starts at)
                     const auto& Prev = R.m_StepPrev.size() == Cur.size() ? R.m_StepPrev : (R.m_TrackTarget.size() == Cur.size() ? R.m_TrackTarget : Cur);     // (NOT the last target: Prev = Cur made the feed-forward motor brake every joint to zero speed - 31 deg behind)
                     // RECOVERY (2026-12-02/03): a joint whose body is knocked far from the clip (relative to the root) gets a stronger drive, up to
                     // s_Rec[0] x, rising at once and easing back over ~0.3 s once it is home - a tripped foot was left trailing on its toes for good at
@@ -1085,6 +1086,27 @@ namespace xlioncore::physics
                     if (p->m_bWalk && p->m_Gait.Ready() && !p->m_bTrackSupported && p->m_Gait.After(p->m_Runtime.m_Box, p->m_Graph, p->m_Runtime.m_Cur, pGame->m_Time.m_FixedDeltaTime))
                         { ++p->m_WalkSteps; if (p->m_WalkSteps <= 3 || p->m_WalkSteps % 10 == 0) { const auto& H = p->m_Runtime.m_Cur[0].m_P; std::printf("[Gait] step %d: hips %.2f %.2f %.2f, heading asked %.0f walked %.0f deg, speed asked %.2f (%.2f %.2f)\n", p->m_WalkSteps, H.m_X, H.m_Y, H.m_Z, p->m_WalkHeading * 57.29578f, p->m_Gait.Heading() * 57.29578f, std::hypot(p->m_WalkVel.m_X, p->m_WalkVel.m_Z), p->m_WalkVel.m_X, p->m_WalkVel.m_Z); std::fflush(stdout); } }
                 for (auto& p : m_Ragdolls) { xanimation::CaptureRagdoll(p->m_Runtime); p->MeasureTracking(); p->RecordAfterStep(); }
+                {   // XLION_STEP_BODIES=1 (2026-12-05, Tomas: "vibrations out of control"; the sensor must not lie): every ragdoll body's position and its
+                    // target, RIGHT AFTER each physics step (the per-frame [BoneTrace] reads them at render time: a frame sometimes saw a step twice or
+                    // not at all, which read as 40 m/s^2 of fake shaking). vib_metric.py reads these lines first
+                    static const bool s_StepBodies = [] { const char* e = std::getenv("XLION_STEP_BODIES"); return e && *e == '1'; }();
+                    static unsigned s_Step = 0; ++s_Step;
+                    if (s_StepBodies)
+                        for (auto& p : m_Ragdolls)
+                        {
+                            const auto& Cu = p->m_Runtime.m_Cur; const auto& Tg = p->m_TrackTarget;
+                            std::string L; L.reserve(64 * Cu.size()); char Buf[96];
+                            std::snprintf(Buf, sizeof(Buf), "[StepBodies] %u %.4f", s_Step, pGame->m_Time.m_FixedDeltaTime); L += Buf;
+                            for (std::size_t b = 0; b < Cu.size(); ++b)
+                            {
+                                const bool bT = b < Tg.size();
+                                std::snprintf(Buf, sizeof(Buf), " | %d %.4f %.4f %.4f %.4f %.4f %.4f", int(b), Cu[b].m_P.m_X, Cu[b].m_P.m_Y, Cu[b].m_P.m_Z,
+                                    bT ? Tg[b].m_P.m_X : 0.0f, bT ? Tg[b].m_P.m_Y : 0.0f, bT ? Tg[b].m_P.m_Z : 0.0f);
+                                L += Buf;
+                            }
+                            std::printf("%s%c", L.c_str(), 10);
+                        }
+                }
                 SendSensorEvents();
                 RunConnector(1);
             }

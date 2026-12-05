@@ -19,6 +19,8 @@
 #include "dependencies/xmath/source/xmath.h"
 #include "plugins/xscript_module.plugin/source/Runtime/xscript_registration.h"
 #include <box3d/box3d.h>
+#include <cstdlib>
+#include <cstdio>
 
 namespace xlioncore::physics
 {
@@ -87,6 +89,13 @@ namespace xlioncore::physics
         float                   m_BodyMass        = 0;          // kg: the body's mass as the solver has it (read only)          // N: the feet's horizontal push this step (read only)      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
         xmath::fvec3            m_TakeoffVelocity {0, 0, 0};    // the ground's velocity when it left it: air control is relative to it (a jump off a moving platform keeps its speed)      // a scripted jump (Player off): jumps once when grounded, then clears
         bool                    m_bLocked         = false;
+        // static friction with the base (Tomas 2026-12-06, gym record 193: at the moving platform's reversal it slid 1.16 m/s on it):
+        // the ground point's velocity last step, to follow the ground's acceleration (only while on the same ground body both steps)
+        xmath::fvec3            m_PrevGroundVelocity {0, 0, 0};
+        b3BodyId                m_PrevGround      = b3_nullBodyId;
+        xmath::fvec3            m_GroundAccel     {0, 0, 0};    // m/s^2, horizontal: the ground's acceleration the feet followed this step (read only)
+        xmath::fvec3            m_GroundReaction  {0, 0, 0};    // N, world: what the feet pressed into a DYNAMIC ground body this step (support, push, jump / dt) - 0 on static ground
+        float                   m_Clock           = 0;          // (runtime) s since Play, for XLION_CHAR_TRACE
 
         XPROPERTY_DEF
         ( "CharacterController", character_controller
@@ -120,6 +129,8 @@ namespace xlioncore::physics
         , obj_member<"TakeoffVelocity", &character_controller::m_TakeoffVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The ground's velocity when it last stood on it: in the air the controls are relative to it (a jump off a moving platform keeps its speed)">>
         , obj_member<"Grounded", &character_controller::m_bGrounded, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>>
         , obj_member<"PushForce", &character_controller::m_PushForce, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"N: the feet's horizontal push this step (at most the grip: MaxPushForce, the ground's friction x ShoeGrip x the weight)">>
+        , obj_member<"GroundAccel", &character_controller::m_GroundAccel, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"m/s^2: the ground's horizontal acceleration the feet followed this step (static friction with a moving base, up to the grip)">>
+        , obj_member<"GroundReaction", &character_controller::m_GroundReaction, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"N: the force the feet pressed into a dynamic ground body this step - its weight, the walk's push backwards, a jump's kick down (every action has an equal and opposite reaction). 0 on static ground">>
         , obj_member<"BodyMass", &character_controller::m_BodyMass, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"kg: the capsule's mass as the solver has it (PhysicsDynamics.Mass should be it)">>
         , obj_member<"Predict02", &character_controller::m_Predict02, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Look-ahead: where it will be in 0.2 s if the input stays (Y: the ground's height there)">>
         , obj_member<"Predict04", &character_controller::m_Predict04, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Look-ahead: in 0.4 s (Y: the ground there)">>
@@ -307,6 +318,14 @@ namespace xlioncore::physics
             }
         }
         C.m_GroundVelocity = C.m_bGrounded ? xmath::fvec3(Vg.x, Vg.y, Vg.z) : xmath::fvec3(0, 0, 0);
+        // static friction with the base: on the same ground as last step, its change of velocity is an acceleration the planted feet follow
+        // (up to the grip) - it is not the character's own motion, so BrakingDeceleration does not limit it. XLION_CHAR_STICK=0: off (as before)
+        static const bool s_Stick = [] { const char* e = std::getenv("XLION_CHAR_STICK"); return !(e && *e == '0'); }();
+        const bool bSameGround = s_Stick && C.m_bGrounded && B3_IS_NON_NULL(C.m_PrevGround) && B3_ID_EQUALS(C.m_PrevGround, Ground);
+        const xmath::fvec3 GroundDv = bSameGround ? xmath::fvec3(C.m_GroundVelocity.m_X - C.m_PrevGroundVelocity.m_X, 0, C.m_GroundVelocity.m_Z - C.m_PrevGroundVelocity.m_Z) : xmath::fvec3(0, 0, 0);
+        C.m_GroundAccel = GroundDv * (1.0f / Dt);
+        C.m_PrevGround = C.m_bGrounded ? Ground : b3_nullBodyId; C.m_PrevGroundVelocity = C.m_GroundVelocity;
+        C.m_Clock += Dt;
         C.m_GroundAngularVelocity = C.m_GroundCenter = C.m_GroundCenterVelocity = xmath::fvec3(0, 0, 0);
         if (C.m_bGrounded && b3Body_GetType(Ground) != b3_staticBody)     // (what carries a planted foot: GroundPointVelocity)
         {
@@ -318,6 +337,7 @@ namespace xlioncore::physics
 
         b3Vec3 Force{ 0, 0, 0 };
         C.m_SupportForce = 0;
+        float JumpReaction = 0;     // (N: the jump's kick into a dynamic ground, as a force over this step - for GroundReaction)
         if (C.m_bGrounded)
         {   // the ground spring: m g + k x - c v (relative to the ground), never pulling down, capped
             const float w = 2.0f * 3.14159265f * C.m_SupportHertz, k = m * w * w, c = 2.0f * C.m_SupportDamping * m * w;
@@ -336,6 +356,8 @@ namespace xlioncore::physics
             if (bJump && !C.m_bJumpHeld)
             {
                 b3Body_ApplyLinearImpulseToCenter(Body, b3Vec3{ 0, m * C.m_JumpSpeed, 0 }, true);
+                if (bGroundDynamic)     // (the legs kick the ground down as hard as they throw the body up: a jump off a raft pushes the raft down)
+                { b3Body_ApplyLinearImpulse(Ground, b3Vec3{ 0, -m * C.m_JumpSpeed, 0 }, H.m_Point, true); JumpReaction = -m * C.m_JumpSpeed / Dt; }
                 C.m_JumpTimer = 0.2f;                                // (off the spring while it leaves the ground)
             }
         }
@@ -347,7 +369,7 @@ namespace xlioncore::physics
         if (C.m_bGrounded) C.m_TakeoffVelocity = xmath::fvec3(C.m_GroundVelocity.m_X, 0, C.m_GroundVelocity.m_Z);
         const xmath::fvec3 Base = C.m_bGrounded ? C.m_GroundVelocity : C.m_TakeoffVelocity;     // (in the air: relative to what it left)
         const xmath::fvec3 Rel(V.x - Base.m_X, 0, V.z - Base.m_Z);
-        const xmath::fvec3 Dv = C.m_WantedVelocity - Rel;
+        const xmath::fvec3 Dv = C.m_WantedVelocity - (Rel + GroundDv);     // (its own motion: relative to the ground as it was - the ground's change is followed below)
         const bool bInput = Move.m_X * Move.m_X + Move.m_Z * Move.m_Z > 1e-6f;
         float Amax = bInput ? C.m_MaxAcceleration : C.m_BrakingDeceleration;
         if (!C.m_bGrounded) Amax *= C.m_AirControl;
@@ -372,9 +394,23 @@ namespace xlioncore::physics
         }
         if (C.m_bGrounded) A = A - xmath::fvec3(Fd.x, 0, Fd.z) * (1.0f / m);
         if (const float An = A.Length(); An > Amax) A = A * (Amax / An);
+        // static friction with the base: catch up with the ground's change last step AND keep up with it this step (it is assumed to go on
+        // accelerating the same: following only last step's change left the capsule one step behind, 0.18 m/s at the gym platform's 11 m/s^2)
+        // On a DYNAMIC ground the feet's force also pushes the ground back (equal and opposite): the relative acceleration is F (1/m + 1/M),
+        // so only M / (m + M) of it is the capsule's to take - the full share overshot and the slip rang +-0.2 m/s step to step (job 918)
+        const float GroundShare = bGroundDynamic ? [&] { const float M = b3Body_GetMass(Ground); return M > 0 ? M / (m + M) : 1.0f; }() : 1.0f;
+        A = A + C.m_GroundAccel * (2.0f * GroundShare);
+        // standing on a ramp (Tomas 2026-12-05 16:45Z: "in any ramp it should be enough friction that he should not be sliding down"): the
+        // feet hold the slope's pull at once (static friction, up to the grip) - countered only after it moved, it crept down ~g sin cos dt
+        // every step. Walking, the pull stays (up a ramp it slows). XLION_CHAR_STICK=0: off
+        if (s_Stick && C.m_bGrounded && !bInput) A = A - xmath::fvec3(g * H.m_Normal.y * H.m_Normal.x, 0, g * H.m_Normal.y * H.m_Normal.z);
         xmath::fvec3 Fh = A * m;
         float Cap = C.m_MaxPushForce * m * g;
         if (C.m_bGrounded) Cap = std::min(Cap, b3Shape_GetFriction(H.m_Shape) * C.m_ShoeGrip * C.m_SupportForce);     // (the feet grip what the ground's friction gives: ice skates)
+        // standing on a base that changes speed harder than the grip (the gym platform reverses at 1.1-1.5 g, the grip ~1 g): the feet stay
+        // planted - the base's acceleration is followed whatever it takes (Tomas 2026-12-06: when the platform stops the capsule must not move;
+        // Unreal's based movement does the same). The force still goes into the base (equal and opposite). Walking, the grip still caps it
+        if (!bInput && C.m_bGrounded && !C.m_bSliding) Cap = std::max(Cap, m * 2.0f * GroundShare * C.m_GroundAccel.Length() + std::min(Cap, m * C.m_BrakingDeceleration));
         if (const float Fn = Fh.Length(); Fn > Cap) Fh = Fh * (Cap / std::max(Fn, 1e-6f));
         if (!C.m_bGrounded && !bInput) Fh = xmath::fvec3(0, 0, 0);     // (in the air with no input: it flies)
         if (!C.m_bGrounded && bInput)        // (the reference's m_bBodyIsColliding: in the air against a wall or a ledge, no push - it does not climb it)
@@ -405,6 +441,14 @@ namespace xlioncore::physics
         if (Force.x != 0 || Force.y != 0 || Force.z != 0) b3Body_ApplyForceToCenter(Body, Force, true);
         if (C.m_bGrounded && bGroundDynamic)                         // (two-way: what holds it up and pushes it presses on the ground body)
             b3Body_ApplyForce(Ground, b3Vec3{ -Force.x, -Force.y, -Force.z }, H.m_Point, true);
+        C.m_GroundReaction = (C.m_bGrounded && bGroundDynamic) ? xmath::fvec3(-Force.x, -Force.y + JumpReaction, -Force.z) : xmath::fvec3(0, JumpReaction, 0);
+        {   // XLION_CHAR_TRACE=1: every step on a moving ground (or a jump): the slip against it, its acceleration, the push, the grip, the reaction
+            static const bool s_Trace = [] { const char* e = std::getenv("XLION_CHAR_TRACE"); return e && *e == '1'; }();
+            if (s_Trace && ((bHit && b3Body_GetType(Ground) != b3_staticBody) || JumpReaction != 0))
+                std::printf("[Char] t %.3f g %d slip %.3f %.3f gv %.3f %.3f ga %.2f %.2f push %.1f %.1f cap %.1f react %.1f %.1f %.1f jump %.1f%c", C.m_Clock, int(C.m_bGrounded),
+                    float(V.x) - C.m_GroundVelocity.m_X, float(V.z) - C.m_GroundVelocity.m_Z, C.m_GroundVelocity.m_X, C.m_GroundVelocity.m_Z, C.m_GroundAccel.m_X, C.m_GroundAccel.m_Z,
+                    Fh.m_X, Fh.m_Z, Cap, C.m_GroundReaction.m_X, C.m_GroundReaction.m_Y, C.m_GroundReaction.m_Z, JumpReaction, 10), std::fflush(stdout);
+        }
         if (Fd.x != 0 || Fd.y != 0 || Fd.z != 0) b3Body_ApplyForceToCenter(Body, Fd, true);     // (air resistance: it pushes on the air, not on the ground)
 
         // look-ahead: the drive's model run forward 1 s in 50 ms steps with the input held (no slopes, no contacts: a plan, not a simulation)

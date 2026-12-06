@@ -10,6 +10,9 @@
 #include "dependencies/xmath/source/xmath.h"
 #include "plugins/xscript_module.plugin/source/Runtime/xscript_registration.h"
 #include <string>
+#include <vector>
+#include <charconv>
+#include <format>
 
 namespace xlioncore
 {
@@ -21,6 +24,12 @@ namespace xlioncore
         xmath::fvec3    m_Face          {0, 0, 0};      // a world direction to face (zero: face where it goes)
         xmath::fvec3    m_FeetVelocity  {0, 0, 0};      // (written by the animation: how fast its feet carry it this update, world)
         std::string     m_Action;                       // an action to play once by its clip's name (a kick, a dive); the game clears it to ask again
+        std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)
+        std::string     m_State;                        // (written by the animation: its Locomotion States' active state)
+
+        // an input by name (added at 0 the first time: a script's System writes C.In("Speed") = value)
+        float& In(std::string_view Name) { for (auto& [N, V] : m_Inputs) if (N == Name) return V; return m_Inputs.emplace_back(std::string(Name), 0.0f).second; }
+        const float* Find(std::string_view Name) const noexcept { for (auto& [N, V] : m_Inputs) if (N == Name) return &V; return nullptr; }
 
         XPROPERTY_DEF
         ( "Locomotion", locomotion
@@ -28,6 +37,22 @@ namespace xlioncore
         , obj_member<"Face", &locomotion::m_Face, member_help<"A world direction to face while it goes (zero: it faces where it goes)">>
         , obj_member<"Action", &locomotion::m_Action, member_help<"An action to play once, by its clip's name (Kick, DiveLeft...): the animation plays it through, then walks again. Clear it before asking the same action again">>
         , obj_member<"FeetVelocity", &locomotion::m_FeetVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: how fast its feet carry it this update (world). A game moving a physics body holds the body to it">>
+        , obj_member<"Inputs", +[](locomotion& O, bool bRead, std::string& V)
+            {
+                if (bRead) { V.clear(); for (auto& [N, x] : O.m_Inputs) V += std::format("{}{}={}", V.empty() ? "" : "; ", N, x); return; }
+                O.m_Inputs.clear();
+                for (std::size_t a = 0; a < V.size();)
+                {
+                    auto b = V.find(';', a); if (b == std::string::npos) b = V.size();
+                    const auto Item = std::string_view(V).substr(a, b - a); a = b + 1;
+                    const auto e = Item.find('='); if (e == std::string_view::npos) continue;
+                    auto Trim = [](std::string_view s) { while (!s.empty() && s.front() == ' ') s.remove_prefix(1); while (!s.empty() && s.back() == ' ') s.remove_suffix(1); return s; };
+                    const auto N = Trim(Item.substr(0, e)), X = Trim(Item.substr(e + 1)); float x = 0;
+                    if (!N.empty() && std::from_chars(X.data(), X.data() + X.size(), x).ec == std::errc{}) O.In(N) = x;
+                }
+            }
+            , member_help<"The Locomotion States' inputs by name (the names its editor shows): Speed=1.2; Move Intent=1. The game or a visual script writes them every frame (a script's System: Out to the member In(\"Speed\")); the Animation's States read them">>
+        , obj_member<"State", &locomotion::m_State, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state its Locomotion States are in now (the game may read it)">>
         )
     };
     XSCRIPT_REGISTER_COMPONENT(locomotion, "Animation", 58)

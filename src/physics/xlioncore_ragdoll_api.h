@@ -78,6 +78,13 @@ namespace xlioncore::physics
     // held to what the body can do (top speed, backward speed, acceleration, turn rate). Steps(): its steps so far (-1: not walking).
     XLIONCORE_API void RagdollWalk( ragdoll& Ragdoll, float Heading, const xmath::fvec3& Velocity ) noexcept;
     XLIONCORE_API int  RagdollWalkSteps( const ragdoll& Ragdoll ) noexcept;
+
+    // Live rhythm channels (R237, R238): one per bone (its body: the bone's own or the nearest above), judged after every physics step by the
+    // rule the baked channels use (low and slow, xanimation::rhythm::live_contact) - touch-downs, phase and step period of a physical body.
+    // RagdollRhythm replaces the channels (empty: none); RagdollRhythmState writes each channel's state now (returns how many)
+    // (rhythm_state: xlioncore_physics_api.h)
+    XLIONCORE_API void RagdollRhythm( ragdoll& Ragdoll, std::span<const int> Bones ) noexcept;
+    XLIONCORE_API int  RagdollRhythmState( const ragdoll& Ragdoll, std::span<rhythm_state> Out ) noexcept;
     XLIONCORE_API bool RagdollWalkHeading( const ragdoll& Ragdoll, float& Heading ) noexcept;     // the heading it walks on (radians); false: not walking
 
     // Pose-goal mode (Locomotion Editor slice 1b): a learned POSE STUDENT (xanimation::pose_student, the bundle folder BundleDir) steers the

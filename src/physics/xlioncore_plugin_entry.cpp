@@ -458,6 +458,22 @@ namespace xlioncore::physics
     float RagdollRootAssistUsed( ragdoll& R ) noexcept { const float a = R.m_AssistN ? float(R.m_AssistSum / R.m_AssistN) : 0.0f; R.m_AssistSum = 0; R.m_AssistN = 0; return a; }
     bool RagdollBalanceGaveUp( const ragdoll& R ) noexcept { return R.m_bBalBegun && R.m_Balancer.GaveUp(); }
     void RagdollWalk( ragdoll& R, float Heading, const xmath::fvec3& Velocity ) noexcept { R.m_bWalk = true; R.m_WalkHeading = Heading; R.m_WalkVel = xmath::fvec3(Velocity.m_X, 0, Velocity.m_Z); }
+    void RagdollRhythm( ragdoll& R, std::span<const int> Bones ) noexcept
+    {
+        R.m_Rhythm.clear();
+        for (int b : Bones) R.m_Rhythm.push_back({ b >= 0 && std::size_t(b) < R.m_Graph.m_BoneBody.size() ? R.m_Graph.m_BoneBody[std::size_t(b)] : -1, {} });
+    }
+    int RagdollRhythmState( const ragdoll& R, std::span<rhythm_state> Out ) noexcept
+    {
+        const int n = int(std::min(Out.size(), R.m_Rhythm.size()));
+        for (int i = 0; i < n; ++i)
+        {
+            const auto& [b, L] = R.m_Rhythm[std::size_t(i)];
+            Out[std::size_t(i)] = { b >= 0 ? L.Phase() : -1.0f, L.m_Live.m_Period, L.m_Live.m_LastDown >= 0 ? L.m_Live.m_Time - L.m_Live.m_LastDown : -1.0f, L.m_Live.m_nDowns, b >= 0 };
+        }
+        return n;
+    }
+
     int  RagdollWalkSteps( const ragdoll& R ) noexcept { return R.m_bWalk && R.m_Gait.Ready() ? R.m_WalkSteps : -1; }
     bool RagdollWalkHeading( const ragdoll& R, float& Heading ) noexcept { if (!(R.m_bWalk && R.m_Gait.Ready())) return false; Heading = R.m_Gait.Heading(); return true; }
 
@@ -669,7 +685,7 @@ namespace xlioncore::physics
         for (const auto& p : World.m_Ragdolls) n = std::max(n, p->m_SubSteps);
         for (auto& p : World.m_Ragdolls) p->StepPoseGoal(Dt);     // (pose-goal mode: as the game world's ApplySupport)
         b3World_Step(World.m_World, Dt, n);
-        for (auto& p : World.m_Ragdolls) xanimation::CaptureRagdoll(p->m_Runtime);
+        for (auto& p : World.m_Ragdolls) { xanimation::CaptureRagdoll(p->m_Runtime); p->StepRhythm(Dt); }
     }
 
     bool RagdollBodyFrame( const ragdoll& R, int iBody, xanimation::rigid& Out ) noexcept

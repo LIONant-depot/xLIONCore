@@ -27,7 +27,9 @@ namespace xlioncore
         std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)
         std::string     m_State;                        // (written by the animation: its Locomotion States' active state)
 
-        // an input by name (added at 0 the first time: a script's System writes C.In("Speed") = value)
+        // an input by name (added at 0 the first time: a script's System writes C.In(XLOCO_INPUT(Speed)) = value - the macro quotes the
+        // name, because a descriptor's string can not hold quotes; ponytail: a name with unbalanced parentheses can not be written so)
+        #define XLOCO_INPUT(...) #__VA_ARGS__
         float& In(std::string_view Name) { for (auto& [N, V] : m_Inputs) if (N == Name) return V; return m_Inputs.emplace_back(std::string(Name), 0.0f).second; }
         const float* Find(std::string_view Name) const noexcept { for (auto& [N, V] : m_Inputs) if (N == Name) return &V; return nullptr; }
 

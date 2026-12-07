@@ -26,6 +26,34 @@ namespace xlioncore
         std::string     m_Action;                       // an action to play once by its clip's name (a kick, a dive); the game clears it to ask again
         std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)
         std::string     m_State;                        // (written by the animation: its Locomotion States' active state)
+        std::string     m_Events;                       // (written by the animation: its last update's state events, a line each: "Exit Ground/Move/Walk")
+
+        // State events (R233, R239): the Locomotion States publish them here as data; a System reacts (a state script: a visual script's
+        // System gated by When { C.Entered(XLOCO_INPUT(Run)) }). State: a state's name or its path (Ground/Move). Each event stays one
+        // animation update, so a System running once per frame sees it once whatever the system order
+        static bool PathIs(std::string_view Path, std::string_view State) noexcept      // the path names that state (its last part, or all of it)
+        {
+            return !State.empty() && (Path == State || (Path.size() > State.size() && Path.ends_with(State) && Path[Path.size() - State.size() - 1] == '/'));
+        }
+        bool Fired(std::string_view Kind, std::string_view State) const noexcept
+        {
+            for (std::size_t a = 0; a < m_Events.size();)
+            {
+                auto b = m_Events.find('\n', a); if (b == std::string::npos) b = m_Events.size();
+                const auto L = std::string_view(m_Events).substr(a, b - a); a = b + 1;
+                if (L.size() > Kind.size() && L.starts_with(Kind) && L[Kind.size()] == ' ' && PathIs(L.substr(Kind.size() + 1), State)) return true;
+            }
+            return false;
+        }
+        bool Entered(std::string_view State) const noexcept { return Fired("Enter", State); }
+        bool Exited(std::string_view State) const noexcept { return Fired("Exit", State); }
+        // the path now goes through that state (a parent is in while any of its children is)
+        bool IsIn(std::string_view State) const noexcept
+        {
+            for (std::size_t e = 0; e <= m_State.size(); ++e)
+                if (e == m_State.size() || m_State[e] == '/') { if (PathIs(std::string_view(m_State).substr(0, e), State)) return true; }
+            return false;
+        }
 
         // an input by name (added at 0 the first time: a script's System writes C.In(XLOCO_INPUT(Speed)) = value - the macro quotes the
         // name, because a descriptor's string can not hold quotes; ponytail: a name with unbalanced parentheses can not be written so)
@@ -55,6 +83,7 @@ namespace xlioncore
             }
             , member_help<"The Locomotion States' inputs by name (the names its editor shows): Speed=1.2; Move Intent=1. The game or a visual script writes them every frame (a script's System: Out to the member In(\"Speed\")); the Animation's States read them">>
         , obj_member<"State", &locomotion::m_State, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state its Locomotion States are in now (the game may read it)">>
+        , obj_member<"Events", &locomotion::m_Events, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state events of its last update, a line each (Exit Ground/Move/Walk, Enter Ground/Stop). A state's scripts are Systems that run when theirs fired">>
         )
     };
     XSCRIPT_REGISTER_COMPONENT(locomotion, "Animation", 58)

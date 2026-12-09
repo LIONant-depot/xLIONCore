@@ -14,6 +14,12 @@
 // This is grown a group at a time (see documentation/Editors/ecs_link_gate.md): the first group is the world's life (create, run, step, stop, snapshot) and the engine functions the editor used to import.
 // Native() is the way out for what has not been moved behind the interface yet: it is the world of THIS copy, and the code that uses it is what the two ECS gates count.
 #include "dependencies/xLIONCore/src/game/xlioncore_game.h"
+#include <span>
+#include <string>
+#include <utility>
+
+namespace xlioncore::physics { struct ragdoll; struct ragdoll_world; struct ragdoll_params; struct ragdoll_stats; }     // (xlioncore_ragdoll_api.h)
+namespace xanimation { struct body_graph; struct rigid; struct skeleton_view; }
 
 namespace xlioncore
 {
@@ -29,7 +35,7 @@ namespace xlioncore
     struct xECSEditor
     {
         // Bumped when the interface changes in a way that a binary built against another version cannot use.
-        static constexpr std::uint32_t kVersion = 17;       // 17: CreateEntityWith (an entity made through the build plan in a running world, with its first values: C69), HandGrab / HandPull / HandRelease (the Play tools); 16: MarkResourceUpdated (a resource compiled again reaches this copy's resource manager); 15: IsAlive is bounded (a handle past the slots is not alive: 14 read past the table); 14: IsAlive checks the stamp and the pool without asserting (the editor's world check relies on it: an older core would assert or read a stale slot); 13: LiveUpdatePrefab, PrefabUses (prefab plan phase 6); 12: SetPrefabSaveRedirect (prefab plan phase 5); 11: permanent ids are 64 bits (prefab plan phase 2), prefab instances are recipes (phase 3)
+        static constexpr std::uint32_t kVersion = 18;       // 18: the ragdoll group (a ragdoll in a world of its own: the Ragdoll editor's Drop and Play); 17: CreateEntityWith (an entity made through the build plan in a running world, with its first values: C69), HandGrab / HandPull / HandRelease (the Play tools); 16: MarkResourceUpdated (a resource compiled again reaches this copy's resource manager); 15: IsAlive is bounded (a handle past the slots is not alive: 14 read past the table); 14: IsAlive checks the stamp and the pool without asserting (the editor's world check relies on it: an older core would assert or read a stale slot); 13: LiveUpdatePrefab, PrefabUses (prefab plan phase 6); 12: SetPrefabSaveRedirect (prefab plan phase 5); 11: permanent ids are 64 bits (prefab plan phase 2), prefab instances are recipes (phase 3)
 
         virtual std::uint32_t Version() const noexcept = 0;
 
@@ -168,6 +174,18 @@ namespace xlioncore
         virtual bool HandGrab(const xmath::fvec3& Origin, const xmath::fvec3& Translation, float& OutFraction) noexcept = 0;
         virtual void HandPull(const xmath::fvec3& Target, float Hertz) noexcept = 0;
         virtual void HandRelease() noexcept = 0;
+
+        // ---- a ragdoll in a world of its own, outside any game (the Ragdoll editor's Drop and Play): xlioncore_ragdoll_api.h's functions of the same names, run in this copy
+        virtual physics::ragdoll_world* CreateRagdollWorld(float FloorY, float Gravity) noexcept = 0;
+        virtual void                    DestroyRagdollWorld(physics::ragdoll_world* pWorld) noexcept = 0;
+        virtual physics::ragdoll*       ActivateRagdoll(physics::ragdoll_world& World, const xanimation::body_graph& Graph, std::span<const xanimation::rigid> RestModel, std::span<const xanimation::rigid> BonePrev
+                                                       , std::span<const xanimation::rigid> BoneCur, float Dt, std::span<const std::pair<int, int>> Filter, const physics::ragdoll_params& Params, std::string* pNote) noexcept = 0;
+        virtual void                    StepRagdollWorld(physics::ragdoll_world& World, float Dt) noexcept = 0;
+        virtual void                    PoseRagdoll(const physics::ragdoll& Ragdoll, const xanimation::skeleton_view& Skel, float Alpha, std::span<const xanimation::rigid> Animated, std::span<xanimation::rigid> Out) noexcept = 0;
+        virtual void                    RagdollStats(const physics::ragdoll& Ragdoll, physics::ragdoll_stats& Out) noexcept = 0;
+        virtual bool                    RagdollBodyFrame(const physics::ragdoll& Ragdoll, int iBody, xanimation::rigid& Out) noexcept = 0;
+        virtual void                    PullRagdollBody(physics::ragdoll& Ragdoll, int iBody, const xmath::fvec3& Local, const xmath::fvec3& Target, float Hertz) noexcept = 0;
+        virtual void                    ReleaseRagdollPull(physics::ragdoll& Ragdoll) noexcept = 0;
 
         // ---- resources
         // The resource was compiled again (the editor, after a compile): this copy's resources move to the new data (xlioncore::resources::MarkUpdated:

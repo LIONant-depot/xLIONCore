@@ -1,6 +1,7 @@
 // The editor interface of this copy of the core (see xlioncore_editor.h): compiled into LIONCore.dll, so everything it does runs against THIS copy's registry.
 #include "xlioncore_editor.h"
 #include "../physics/xlioncore_physics_api.h"
+#include "../physics/xlioncore_ragdoll_api.h"
 #include "../resources/xlioncore_resources_api.h"
 
 // The entry points of this module that register what it defines (xlioncore_plugin_entry.cpp): the editor calls them through the interface, so the types land in THIS copy's registry.
@@ -375,6 +376,21 @@ namespace
         bool HandGrab(const xmath::fvec3& Origin, const xmath::fvec3& Translation, float& OutFraction) noexcept override { return m_Game.m_pGameMgr && xlioncore::physics::HandGrab(*m_Game.m_pGameMgr, Origin, Translation, OutFraction); }
         void HandPull(const xmath::fvec3& Target, float Hertz) noexcept override { if (m_Game.m_pGameMgr) xlioncore::physics::HandPull(*m_Game.m_pGameMgr, Target, Hertz); }
         void HandRelease() noexcept override { if (m_Game.m_pGameMgr) xlioncore::physics::HandRelease(*m_Game.m_pGameMgr); }
+
+        // (no game: a world of its own)
+        xlioncore::physics::ragdoll_world* CreateRagdollWorld(float FloorY, float Gravity) noexcept override { return xlioncore::physics::CreateRagdollWorld(FloorY, Gravity); }
+        void DestroyRagdollWorld(xlioncore::physics::ragdoll_world* pWorld) noexcept override { xlioncore::physics::DestroyRagdollWorld(pWorld); }
+        xlioncore::physics::ragdoll* ActivateRagdoll(xlioncore::physics::ragdoll_world& World, const xanimation::body_graph& Graph, std::span<const xanimation::rigid> RestModel, std::span<const xanimation::rigid> BonePrev
+                                                    , std::span<const xanimation::rigid> BoneCur, float Dt, std::span<const std::pair<int, int>> Filter, const xlioncore::physics::ragdoll_params& Params, std::string* pNote) noexcept override
+        {
+            return xlioncore::physics::ActivateRagdoll(World, Graph, RestModel, BonePrev, BoneCur, Dt, Filter, Params, pNote);
+        }
+        void StepRagdollWorld(xlioncore::physics::ragdoll_world& World, float Dt) noexcept override { xlioncore::physics::StepRagdollWorld(World, Dt); }
+        void PoseRagdoll(const xlioncore::physics::ragdoll& Ragdoll, const xanimation::skeleton_view& Skel, float Alpha, std::span<const xanimation::rigid> Animated, std::span<xanimation::rigid> Out) noexcept override { xlioncore::physics::PoseRagdoll(Ragdoll, Skel, Alpha, Animated, Out); }
+        void RagdollStats(const xlioncore::physics::ragdoll& Ragdoll, xlioncore::physics::ragdoll_stats& Out) noexcept override { xlioncore::physics::RagdollStats(Ragdoll, Out); }
+        bool RagdollBodyFrame(const xlioncore::physics::ragdoll& Ragdoll, int iBody, xanimation::rigid& Out) noexcept override { return xlioncore::physics::RagdollBodyFrame(Ragdoll, iBody, Out); }
+        void PullRagdollBody(xlioncore::physics::ragdoll& Ragdoll, int iBody, const xmath::fvec3& Local, const xmath::fvec3& Target, float Hertz) noexcept override { xlioncore::physics::PullRagdollBody(Ragdoll, iBody, Local, Target, Hertz); }
+        void ReleaseRagdollPull(xlioncore::physics::ragdoll& Ragdoll) noexcept override { xlioncore::physics::ReleaseRagdollPull(Ragdoll); }
 
         void MarkResourceUpdated(std::uint64_t TypeGuid, std::uint64_t Instance) noexcept override { xlioncore::resources::MarkUpdated(TypeGuid, Instance); }
     };

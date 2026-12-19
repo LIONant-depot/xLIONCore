@@ -148,6 +148,27 @@ namespace xlioncore::physics
     };
     XSCRIPT_REGISTER_COMPONENT(physics_body, "Physics", 40)
 
+    // World Bounds (2026-12-20, Tomas: "the character was falling... out of the world"): how far below the level a moving body may fall. One
+    // per level, on any entity (the first found counts); a level without one falls to the engine's -50 m. Past it, a character (a Character
+    // Controller) is put back where it started the Play, still; any other body stops where it is - out of sight below the level, nothing
+    // teleported back into view.
+    struct world_bounds
+    {
+        constexpr static auto typedef_v = xecs::component::type::data
+        { .m_Guid  = xecs::component::type::guid{ "xlioncore::physics::world_bounds" }
+        , .m_pName = "WorldBounds"
+        };
+        constexpr static float default_fall_limit_v = -50.0f;
+
+        float m_FallLimit = -20.0f;
+
+        XPROPERTY_DEF
+        ( "WorldBounds", world_bounds
+        , obj_member<"FallLimit", &world_bounds::m_FallLimit, member_help<"The height (world Y) a moving body may fall to. Below it a character (a Character Controller) is put back where it started the Play, still, and any other body stops there, out of sight. A level without World Bounds uses -50">>
+        )
+    };
+    XSCRIPT_REGISTER_COMPONENT(world_bounds, "Physics", 45)
+
     //----------------------------------------------------------------------------------------------
     // Events: what the physics tells the game it saw. They are xECS global events of the world: a system subscribes by being a global event system,
     //

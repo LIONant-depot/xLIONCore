@@ -269,6 +269,38 @@ namespace xlioncore::physics
         std::vector<contact_hit>   m_HitsUnread;    // every step's hits until TakeImpacts reads them (a per-frame reader sees the steps of its frame)
         std::uint64_t              m_nHits = 0;     // the hits so far: each one's id (an interaction event id: R3b')
         std::vector<std::unique_ptr<ragdoll>> m_Ragdolls;  // the active ragdolls (freed with the world: their bodies are its)
+        struct spawn { b3BodyId m_Id = b3_nullBodyId; xmath::fvec3 m_P; xmath::fquat m_Q; };
+        std::unordered_map<std::uint64_t, spawn> m_Spawn;  // World Bounds: where each moving body was when its body was made (a character's respawn)
+
+        // World Bounds (xlioncore_physics.h), right after each step: a character below the fall limit is put back where it started, still;
+        // any other body stops where it is (disabled: out of sight below the level, its fall no longer computed)
+        void ApplyWorldBounds() noexcept
+        {
+            float Limit = world_bounds::default_fall_limit_v; bool bFound = false;
+            {   xecs::query::instance Q; Q.m_Must.AddFromComponents<world_bounds>();
+                Foreach(Search(Q), [&](const world_bounds& W) noexcept { if (!bFound) { Limit = W.m_FallLimit; bFound = true; } }); }
+            xecs::query::instance Q; Q.m_Must.AddFromComponents<physics_body, physics_dynamics>();
+            Foreach(Search(Q), [&](const xecs::component::entity& Entity, physics_body& Body, character_controller* pC, xlioncore::render_transform* pR) noexcept
+            {
+                if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId) || !b3Body_IsEnabled(Body.m_BodyId)) return;
+                auto& S = m_Spawn[Entity.m_Value];
+                const auto P = m_Backend.GetPosition(Body.m_BodyId);
+                if (!B3_ID_EQUALS(S.m_Id, Body.m_BodyId)) { S = { Body.m_BodyId, P, m_Backend.GetRotation(Body.m_BodyId) }; return; }
+                if (P.m_Y >= Limit) return;
+                if (pC)
+                {
+                    m_Backend.SetTransform(Body.m_BodyId, S.m_P, S.m_Q);
+                    b3Body_SetLinearVelocity(Body.m_BodyId, b3Vec3_zero); b3Body_SetAngularVelocity(Body.m_BodyId, b3Vec3_zero);
+                    if (pR) { pR->m_PrevPosition = S.m_P; pR->m_PrevRotation = S.m_Q; }      // (drawn there, not streaked from below)
+                    std::printf("[WorldBounds] 0x%llX fell below %.1f: back at its start (%.2f %.2f %.2f)%c", (unsigned long long)Entity.m_Value, Limit, S.m_P.m_X, S.m_P.m_Y, S.m_P.m_Z, 10);
+                }
+                else
+                {
+                    b3Body_Disable(Body.m_BodyId);
+                    std::printf("[WorldBounds] 0x%llX fell below %.1f: stopped%c", (unsigned long long)Entity.m_Value, Limit, 10);
+                }
+            });
+        }
         std::unordered_set<std::uint64_t>     m_HitLedger; // R3b' (contract 2.2): the interaction events applied in this world - an event is applied once
 
         // The queued hits, right before a step: each event once (the ledger); one already applied is dropped and said so
@@ -308,7 +340,17 @@ namespace xlioncore::physics
             {
                 if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId) || b3Body_GetType(Body.m_BodyId) != b3_dynamicBody) return;
                 xmath::fvec3 Move(0, 0, 0); bool bJump = false;
-                if (C.m_bPlayer)
+                if (pLoco && !pLoco->m_Course.empty())
+                {   // Locomotion.Course: the same inputs on the same fixed steps every run (a turn sensor judged by sleep-timed inputs read 0.20-0.50 on one build)
+                    const auto H = std::hash<std::string>{}(pLoco->m_Course);
+                    if (H != pLoco->m_CourseHash) { pLoco->m_CourseHash = H; pLoco->m_CourseT = 0; }
+                    if (pLoco->m_CourseT >= 0)
+                    {
+                        if (!pLoco->CourseAt(pLoco->m_CourseT, pLoco->m_Move)) pLoco->m_CourseT = -2;       // (ended: it stands)
+                        else pLoco->m_CourseT += Dt;
+                    }
+                }
+                if (C.m_bPlayer && !(pLoco && !pLoco->m_Course.empty()))
                 {
                     const float Sp = (In.m_Buttons & game::input::RUN) ? C.m_RunSpeed : C.m_WalkSpeed;
                     Move = xmath::fvec3(In.m_MoveWorld[0], 0, In.m_MoveWorld[1]) * Sp;
@@ -759,6 +801,7 @@ namespace xlioncore::physics
                 ApplySupport(pGame->m_Time.m_FixedDeltaTime);
                 for (auto& p : m_Ragdolls) p->RecordBeforeStep();
                 m_Backend.Step(pGame->m_Time.m_FixedDeltaTime);
+                ApplyWorldBounds();
                 for (auto& p : m_Ragdolls)      // (gait mode: its step clock and touchdown read the bodies before the capture, the contacts after the step)
                     if (p->m_bWalk && p->m_Gait.Ready() && !p->m_bTrackSupported && p->m_Gait.After(p->m_Runtime.m_Box, p->m_Graph, p->m_Runtime.m_Cur, pGame->m_Time.m_FixedDeltaTime))
                         { ++p->m_WalkSteps; if (p->m_WalkSteps <= 3 || p->m_WalkSteps % 10 == 0) { const auto& H = p->m_Runtime.m_Cur[0].m_P; std::printf("[Gait] step %d: hips %.2f %.2f %.2f, heading asked %.0f walked %.0f deg, speed asked %.2f (%.2f %.2f)\n", p->m_WalkSteps, H.m_X, H.m_Y, H.m_Z, p->m_WalkHeading * 57.29578f, p->m_Gait.Heading() * 57.29578f, std::hypot(p->m_WalkVel.m_X, p->m_WalkVel.m_Z), p->m_WalkVel.m_X, p->m_WalkVel.m_Z); std::fflush(stdout); } }

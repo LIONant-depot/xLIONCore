@@ -53,6 +53,7 @@ void XecsPlugin_RegisterSystems(xecs::game_mgr::instance& GameMgr) noexcept
         , xlioncore::physics::physics_body
         , xlioncore::physics::physics_joint
         , xlioncore::physics::character_controller
+        , xlioncore::physics::world_bounds
         , xlioncore::demo_share
         >();
 

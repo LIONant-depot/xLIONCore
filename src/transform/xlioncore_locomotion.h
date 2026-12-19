@@ -27,6 +27,33 @@ namespace xlioncore
         std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)
         std::string     m_State;                        // (written by the animation: its Locomotion States' active state)
         std::string     m_Events;                       // (written by the animation: its last update's state events, a line each: "Exit Ground/Move/Walk")
+        std::string     m_Course;                       // a scripted Move: "x,z,seconds; x,z,seconds; ..." played on the fixed step (a test, a demo)
+        float           m_CourseT = -1;                 // (how far into the Course, s; -1: not started; not saved)
+        std::size_t     m_CourseHash = 0;               // (the Course it is playing: a new one starts over)
+
+        // the Course's Move at time T (zero past its end); false: no Course or it has ended
+        bool CourseAt(float T, xmath::fvec3& Move) const noexcept
+        {
+            float t0 = 0;
+            for (std::size_t a = 0; a < m_Course.size();)
+            {
+                auto b = m_Course.find(';', a); if (b == std::string::npos) b = m_Course.size();
+                const auto Item = std::string_view(m_Course).substr(a, b - a); a = b + 1;
+                float v[3] = {}; int n = 0;
+                for (std::size_t c = 0; c < Item.size() && n < 3;)
+                {
+                    while (c < Item.size() && (Item[c] == ' ' || Item[c] == ',')) ++c;
+                    if (c >= Item.size()) break;
+                    const auto r = std::from_chars(Item.data() + c, Item.data() + Item.size(), v[n]);
+                    if (r.ec != std::errc{}) break;
+                    c = std::size_t(r.ptr - Item.data()); ++n;
+                }
+                if (n < 3) continue;
+                if (T < t0 + v[2]) { Move = xmath::fvec3(v[0], 0, v[1]); return true; }
+                t0 += v[2];
+            }
+            Move = xmath::fvec3(0, 0, 0); return false;
+        }
 
         // State events (R233, R239): the Locomotion States publish them here as data; a System reacts (a state script: a visual script's
         // System gated by When { C.Entered(XLOCO_INPUT(Run)) }). State: a state's name or its path (Ground/Move). Each event stays one
@@ -82,6 +109,7 @@ namespace xlioncore
                 }
             }
             , member_help<"The Locomotion States' inputs by name (the names its editor shows): Speed=1.2; Move Intent=1. The game or a visual script writes them every frame (a script's System: Out to the member In(\"Speed\")); the Animation's States read them">>
+        , obj_member<"Course", &locomotion::m_Course, member_help<"A scripted Move for tests and demos: x,z,seconds; x,z,seconds; ... (world units per second). Played on the physics' fixed step from when it is set, so the same Course gives the same inputs every run; a character controller then walks it as if a game had asked. Empty: none">>
         , obj_member<"State", &locomotion::m_State, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state its Locomotion States are in now (the game may read it)">>
         , obj_member<"Events", &locomotion::m_Events, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state events of its last update, a line each (Exit Ground/Move/Walk, Enter Ground/Stop). A state's scripts are Systems that run when theirs fired">>
         )

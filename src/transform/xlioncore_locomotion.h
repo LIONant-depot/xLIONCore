@@ -27,18 +27,28 @@ namespace xlioncore
         std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)
         std::string     m_State;                        // (written by the animation: its Locomotion States' active state)
         std::string     m_Events;                       // (written by the animation: its last update's state events, a line each: "Exit Ground/Move/Walk")
-        std::string     m_Course;                       // a scripted Move: "x,z,seconds; x,z,seconds; ..." played on the fixed step (a test, a demo)
-        float           m_CourseT = -1;                 // (how far into the Course, s; -1: not started; not saved)
+        std::string     m_Course;                       // a scripted Move: "x,z,seconds; @x,z,speed; ..." played on the fixed step (a test, a demo)
+        float           m_CourseT = -1;                 // (how long in the Course's current item, s; -1: not started, -2: ended; not saved)
+        int             m_CourseI = 0;                  // (the Course's current item)
         std::size_t     m_CourseHash = 0;               // (the Course it is playing: a new one starts over)
+        float           m_LookLead = 0;                 // look first, then move (R253): a start from standing toward a side waits this long (s) - the head turns first
+        float           m_LeadT = -1;                   // (the wait left, s; -1: not waiting; not saved)
+        xmath::fvec3    m_LastDir {0, 0, 0};            // (the last direction it moved, world: where it faces when it stands; not saved)
 
-        // the Course's Move at time T (zero past its end); false: no Course or it has ended
-        bool CourseAt(float T, xmath::fvec3& Move) const noexcept
+        // One fixed step of the Course: its Move given where the character is now (Pos, world). An item "x,z,seconds" asks that Move for that
+        // long; "@x,z,speed" walks to the point x,z at that speed (slowing over its last 0.3 m) and ends there - a course that comes back to a
+        // place whatever the body's speeding up and slowing down did. false: no Course or it has ended (Move zero)
+        bool CourseStep(const xmath::fvec3& Pos, float Dt, xmath::fvec3& Move) noexcept
         {
-            float t0 = 0;
+            Move = xmath::fvec3(0, 0, 0);
+            if (m_CourseT < 0) return false;
+            int i = 0;
             for (std::size_t a = 0; a < m_Course.size();)
             {
                 auto b = m_Course.find(';', a); if (b == std::string::npos) b = m_Course.size();
-                const auto Item = std::string_view(m_Course).substr(a, b - a); a = b + 1;
+                auto Item = std::string_view(m_Course).substr(a, b - a); a = b + 1;
+                while (!Item.empty() && Item.front() == ' ') Item.remove_prefix(1);
+                const bool bGo = !Item.empty() && Item.front() == '@'; if (bGo) Item.remove_prefix(1);
                 float v[3] = {}; int n = 0;
                 for (std::size_t c = 0; c < Item.size() && n < 3;)
                 {
@@ -49,10 +59,22 @@ namespace xlioncore
                     c = std::size_t(r.ptr - Item.data()); ++n;
                 }
                 if (n < 3) continue;
-                if (T < t0 + v[2]) { Move = xmath::fvec3(v[0], 0, v[1]); return true; }
-                t0 += v[2];
+                if (i++ < m_CourseI) continue;
+                if (bGo)
+                {
+                    xmath::fvec3 D(v[0] - Pos.m_X, 0, v[1] - Pos.m_Z); const float L = D.Length();
+                    if (L < 0.05f) { ++m_CourseI; m_CourseT = 0; continue; }
+                    Move = D * (std::min(v[2], v[2] * L / 0.3f) / L);
+                }
+                else
+                {
+                    if (m_CourseT >= v[2]) { ++m_CourseI; m_CourseT -= v[2]; continue; }
+                    Move = xmath::fvec3(v[0], 0, v[1]);
+                }
+                m_CourseT += Dt;
+                return true;
             }
-            Move = xmath::fvec3(0, 0, 0); return false;
+            m_CourseT = -2; return false;
         }
 
         // State events (R233, R239): the Locomotion States publish them here as data; a System reacts (a state script: a visual script's
@@ -109,7 +131,8 @@ namespace xlioncore
                 }
             }
             , member_help<"The Locomotion States' inputs by name (the names its editor shows): Speed=1.2; Move Intent=1. The game or a visual script writes them every frame (a script's System: Out to the member In(\"Speed\")); the Animation's States read them">>
-        , obj_member<"Course", &locomotion::m_Course, member_help<"A scripted Move for tests and demos: x,z,seconds; x,z,seconds; ... (world units per second). Played on the physics' fixed step from when it is set, so the same Course gives the same inputs every run; a character controller then walks it as if a game had asked. Empty: none">>
+        , obj_member<"LookLead", &locomotion::m_LookLead, member_help<"Look first, then move: a start from standing toward a side (more than 30 deg off the way it last went) waits this long, in seconds, while the head turns there (the animation's LookAhead reads the asked Move at once). 0: off; 0.1-0.15 reads natural (people lead with the head by ~0.1-0.25 s)"> >
+        , obj_member<"Course", &locomotion::m_Course, member_help<"A scripted Move for tests and demos: x,z,seconds; ... (world units per second), and @x,z,speed: walk to the point x,z at that speed. Played on the physics' fixed step from when it is set, so the same Course gives the same inputs every run; a character controller then walks it as if a game had asked. Empty: none">>
         , obj_member<"State", &locomotion::m_State, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state its Locomotion States are in now (the game may read it)">>
         , obj_member<"Events", &locomotion::m_Events, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state events of its last update, a line each (Exit Ground/Move/Walk, Enter Ground/Stop). A state's scripts are Systems that run when theirs fired">>
         )

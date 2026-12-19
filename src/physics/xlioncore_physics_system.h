@@ -343,12 +343,8 @@ namespace xlioncore::physics
                 if (pLoco && !pLoco->m_Course.empty())
                 {   // Locomotion.Course: the same inputs on the same fixed steps every run (a turn sensor judged by sleep-timed inputs read 0.20-0.50 on one build)
                     const auto H = std::hash<std::string>{}(pLoco->m_Course);
-                    if (H != pLoco->m_CourseHash) { pLoco->m_CourseHash = H; pLoco->m_CourseT = 0; }
-                    if (pLoco->m_CourseT >= 0)
-                    {
-                        if (!pLoco->CourseAt(pLoco->m_CourseT, pLoco->m_Move)) pLoco->m_CourseT = -2;       // (ended: it stands)
-                        else pLoco->m_CourseT += Dt;
-                    }
+                    if (H != pLoco->m_CourseHash) { pLoco->m_CourseHash = H; pLoco->m_CourseT = 0; pLoco->m_CourseI = 0; }
+                    if (pLoco->m_CourseT >= 0) (void)pLoco->CourseStep(m_Backend.GetPosition(Body.m_BodyId), Dt, pLoco->m_Move);     // (ended: it stands)
                 }
                 if (C.m_bPlayer && !(pLoco && !pLoco->m_Course.empty()))
                 {
@@ -360,6 +356,24 @@ namespace xlioncore::physics
                 }
                 else if (pLoco) Move = xmath::fvec3(pLoco->m_Move.m_X, 0, pLoco->m_Move.m_Z);
                 if (C.m_bJumpRequest) bJump = !C.m_bJumpHeld;           // (a script's jump: a press this step, released the next)
+                if (pLoco && pLoco->m_LookLead > 0)
+                {   // LookLead (R253, look first then move): Locomotion.Move stays what was asked - the animation's head turns toward it now - while the
+                    // capsule waits on a start toward a side. Moving, nothing waits: the drawn body's turn waits for the head instead (Animation)
+                    const float L = std::sqrt(Move.m_X * Move.m_X + Move.m_Z * Move.m_Z);
+                    if (L < 0.1f) pLoco->m_LeadT = -1;
+                    else
+                    {
+                        const xmath::fvec3 D = Move * (1.0f / L);
+                        if (pLoco->m_LeadT < 0)
+                        {
+                            const b3Vec3 V = b3Body_GetLinearVelocity(Body.m_BodyId);
+                            if (std::sqrt(V.x * V.x + V.z * V.z) < 0.3f && pLoco->m_LastDir.LengthSq() > 0.5f && D.Dot(pLoco->m_LastDir) < 0.866f)
+                                pLoco->m_LeadT = pLoco->m_LookLead;
+                        }
+                        if (pLoco->m_LeadT > 0) { pLoco->m_LeadT -= Dt; Move = xmath::fvec3(0, 0, 0); if (pLoco->m_LeadT <= 0) pLoco->m_LastDir = D; }     // (waited: that way is its way now)
+                        else pLoco->m_LastDir = D;
+                    }
+                }
                 StepCharacter(C, Body.m_BodyId, Move, bJump, Dt);
                 if (C.m_bJumpRequest && C.m_JumpTimer > 0) C.m_bJumpRequest = false;     // (it jumped)
             });

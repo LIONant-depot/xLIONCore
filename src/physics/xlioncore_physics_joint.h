@@ -6,8 +6,8 @@
 // component, the way Unity's joints sit on a body and name the connected one. The entity must be a body (a root with a collider); the
 // connected body is another root body, or none for a fixed point in the world.
 // The joint frame (Anchor + Rotation) is given in this body's space at authoring time; the connected body's frame is taken from where the two
-// bodies are when the joint is made, so what you see in the editor is the joint's rest. The frame's Z is the hinge axis (revolute), the slide
-// axis (prismatic) and the cone's axis (spherical), as in Box3D.
+// bodies are when the joint is made, so what you see in the editor is the joint's rest. The frame's Z is the hinge axis (revolute) and the cone's
+// axis (spherical); the frame's X is the slide axis (prismatic), as in Box3D (Rotation 0,0,-90 slides along world Y: a lift).
 // The joint is made by the Physics system before a step once both bodies exist, remade when an authored value changes (live tuning in Play),
 // and goes with either body (Box3D destroys a body's joints with it).
 #include "xlioncore_physics_collider.h"     // XLION_COLLIDER_ORIENTATION_*: the same Rotation editing as a collider
@@ -74,7 +74,7 @@ namespace xlioncore::physics
             , member_enum_value<"Prismatic", kind::PRISMATIC>
             , member_enum_value<"Weld",      kind::WELD>
             , member_enum_value<"Motor",     kind::MOTOR>
-            , member_help<"Spherical: a ball joint (cone and twist limits). Revolute: a hinge around the frame's Z (a door). Prismatic: a slide along Z. Weld: glued (with a spring when SpringHertz > 0). Motor: drives the connected body to the pose it had when the joint was made (a spring of SpringHertz, capped by MaxMotorTorque)">>
+            , member_help<"Spherical: a ball joint (cone and twist limits). Revolute: a hinge around the frame's Z (a door). Prismatic: a slide along the frame's X (Rotation 0,0,-90: up and down, a lift). Weld: glued (with a spring when SpringHertz > 0). Motor: drives the connected body to the pose it had when the joint was made (a spring of SpringHertz, capped by MaxMotorTorque)">>
         , obj_member<"ConnectedBody", &physics_joint::m_ConnectedBody, member_help<"The other body (a root entity with a collider). None: a fixed point in the world">>
         , obj_member<"Anchor", &physics_joint::m_Anchor, member_help<"Where the joint is, in this body's space">>
         , XLION_COLLIDER_ORIENTATION_MEMBERS(physics_joint)

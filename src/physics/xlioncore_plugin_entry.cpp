@@ -10,6 +10,7 @@
 #include "xlioncore_physics_queries.h"
 #include "../transform/xlioncore_transform.h"
 #include "../transform/xlioncore_locomotion.h"           // (2026-11-17: the game <-> animation meeting point)
+#include "../game/xlioncore_camera_follow.h"             // (2026-12-19: the Play camera follows it; the host reads it)
 #include "../tags/xlioncore_tags.h"
 #include "../demo/xlioncore_demo_share.h"
 #include "../demo/xlioncore_demo_systems.h"

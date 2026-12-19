@@ -6,6 +6,7 @@
 // surface properties a collider shape hands to Box3D. Colliders reference one by guid; editing the
 // asset changes every shape built from it afterwards. Listed in the asset browser through
 // Plugins/xPhysicsMaterial.plugin (its TypeGUID must match type_guid_v).
+#include <filesystem>
 #include "dependencies/xECSV2/src/xecs.h"
 
 namespace xlioncore::physics::material
@@ -66,8 +67,16 @@ namespace xlioncore::physics::material
         descriptor Material;
         if( Value == 0 ) return Material;
 
-        const auto Path  = std::format( L"{}/Descriptors/PhysicsMaterial/{:02X}/{:02X}/{:016X}.desc/Descriptor.txt"
-                                      , ProjectPath, Value & 0xFF, (Value >> 8) & 0xFF, Value );
+        // The library names the folder with the guid's hex digits WITHOUT leading zeros (0D132D643A138AF1 is D132D643A138AF1.desc); a 16-digit
+        // name is still read when that is what is on disk (older projects).
+        auto Path  = std::format( L"{}/Descriptors/PhysicsMaterial/{:02X}/{:02X}/{:X}.desc/Descriptor.txt"
+                                , ProjectPath, Value & 0xFF, (Value >> 8) & 0xFF, Value );
+        if( std::error_code Ec; !std::filesystem::exists(Path, Ec) )
+        {
+            auto Padded = std::format( L"{}/Descriptors/PhysicsMaterial/{:02X}/{:02X}/{:016X}.desc/Descriptor.txt"
+                                     , ProjectPath, Value & 0xFF, (Value >> 8) & 0xFF, Value );
+            if( std::filesystem::exists(Padded, Ec) ) Path = std::move(Padded);
+        }
 
         xproperty::settings::context Context;
         if( auto Err = Material.Serialize( true, Path, Context ); Err )

@@ -31,9 +31,8 @@ namespace xlioncore
         float           m_CourseT = -1;                 // (how long in the Course's current item, s; -1: not started, -2: ended; not saved)
         int             m_CourseI = 0;                  // (the Course's current item)
         std::size_t     m_CourseHash = 0;               // (the Course it is playing: a new one starts over)
-        float           m_LookLead = 0;                 // look first, then move (R253): a start from standing toward a side waits this long (s) - the head turns first
-        float           m_LeadT = -1;                   // (the wait left, s; -1: not waiting; not saved)
-        xmath::fvec3    m_LastDir {0, 0, 0};            // (the last direction it moved, world: where it faces when it stands; not saved)
+        float           m_LookLead = 0;                 // look first, then move (R253): on a start from standing toward a side the DRAWN body waits this long (s) while
+                                                        // the head turns (Animation, FollowParent); the capsule - the player's control - moves at once
 
         // One fixed step of the Course: its Move given where the character is now (Pos, world). An item "x,z,seconds" asks that Move for that
         // long; "@x,z,speed" walks to the point x,z at that speed (slowing over its last 0.3 m) and ends there - a course that comes back to a
@@ -131,7 +130,7 @@ namespace xlioncore
                 }
             }
             , member_help<"The Locomotion States' inputs by name (the names its editor shows): Speed=1.2; Move Intent=1. The game or a visual script writes them every frame (a script's System: Out to the member In(\"Speed\")); the Animation's States read them">>
-        , obj_member<"LookLead", &locomotion::m_LookLead, member_help<"Look first, then move: a start from standing toward a side (more than 30 deg off the way it last went) waits this long, in seconds, while the head turns there (the animation's LookAhead reads the asked Move at once). 0: off; 0.1-0.15 reads natural (people lead with the head by ~0.1-0.25 s)"> >
+        , obj_member<"LookLead", &locomotion::m_LookLead, member_help<"Look first, then move: on a start from standing toward a side (more than 30 deg off its facing) the drawn body waits this long, in seconds, while the head turns there; the capsule (the player's control) moves at once and the body catches up within Animation.RootLagCap. 0: off; 0.1-0.15 reads natural (people lead with the head by ~0.1-0.25 s)"> >
         , obj_member<"Course", &locomotion::m_Course, member_help<"A scripted Move for tests and demos: x,z,seconds; ... (world units per second), and @x,z,speed: walk to the point x,z at that speed. Played on the physics' fixed step from when it is set, so the same Course gives the same inputs every run; a character controller then walks it as if a game had asked. Empty: none">>
         , obj_member<"State", &locomotion::m_State, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state its Locomotion States are in now (the game may read it)">>
         , obj_member<"Events", &locomotion::m_Events, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state events of its last update, a line each (Exit Ground/Move/Walk, Enter Ground/Stop). A state's scripts are Systems that run when theirs fired">>

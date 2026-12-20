@@ -410,3 +410,17 @@ extern "C" __declspec(dllexport) void XLionCore_BeforeUnload() noexcept
     if (auto& S = xscheduler::g_System; S.getWorkerCount()) S.Shutdown();
     xlioncore::resources::Shutdown();
 }
+
+// The test clock's one instance (xlioncore_test_clock.h): a fixed-step test run's virtual time
+namespace xlioncore::test_clock
+{
+    static double s_Seconds = 0; static std::uint64_t s_Frames = 0;
+    double TestClockSeconds() noexcept { return s_Seconds; }
+    double TestClockTick() noexcept
+    {
+        const double Base = FrameDt(); if (Base <= 0) return 0.0;
+        const std::uint64_t N = ++s_Frames;
+        const double Dt = !Uneven() ? Base : (N % 10 == 0) ? 0.030 : (N % 7 == 0) ? 0.004 : Base;
+        s_Seconds += Dt; return Dt;
+    }
+}

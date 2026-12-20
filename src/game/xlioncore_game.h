@@ -9,6 +9,7 @@
 //      Game.m_Time.m_FixedSteps                                    // how many fixed steps are due this frame
 //
 // The editor holds a game (one for each Level Editor); the level is data that the game loads into its game manager.
+#include "xlioncore_test_clock.h"
 #include "dependencies/xECSV2/src/xecs.h"
 
 #include <algorithm>
@@ -151,7 +152,7 @@ namespace xlioncore
         // One frame: the time moves (by the real time since the last call), then the game manager runs its systems.
         void Run() noexcept
         {
-            const auto Now = std::chrono::steady_clock::now();
+            const auto Now = test_clock::Now();       // (a fixed-step test run: exactly one frame's dt - xlioncore_test_clock.h)
             const float Dt = m_LastTick.time_since_epoch().count() == 0 ? game_time::kDefaultFixedDeltaTime : std::chrono::duration<float>(Now - m_LastTick).count();
             m_LastTick = Now;
             if (m_Time.m_bPaused) return;

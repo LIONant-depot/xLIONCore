@@ -187,6 +187,13 @@ namespace xlioncore
             static constexpr std::uint32_t RUN = 1u << 0, JUMP = 1u << 1, ACTION = 1u << 2, CROUCH = 1u << 3;
         };
         input m_Input;                              // (appended last: modules built before it keep the members above at their places)
+
+        // The feel switch (Tomas 2026-12-20: "the movement of the character is a lot worse" - his eyes judge): the character-feel features
+        // turned OFF this run, one bit each (feel_off_*). Written by the host every frame (the editor's Play: F8 toggles the baseline - all off -
+        // and the current - all on; Alt+1..5 one feature), read by the animation. 0: everything on (what ships).
+        static constexpr std::uint32_t feel_off_look_lead = 1u << 0, feel_off_look_ahead = 1u << 1, feel_off_root_offset = 1u << 2
+                                     , feel_off_settle = 1u << 3, feel_off_soft_ik = 1u << 4, feel_off_all = 0x1Fu;
+        std::uint32_t m_FeelOff = 0;                // (appended after m_Input for the same reason)
     };
 }
 

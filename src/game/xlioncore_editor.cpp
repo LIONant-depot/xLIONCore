@@ -411,16 +411,48 @@ extern "C" __declspec(dllexport) void XLionCore_BeforeUnload() noexcept
     xlioncore::resources::Shutdown();
 }
 
-// The test clock's one instance (xlioncore_test_clock.h): a fixed-step test run's virtual time
+// The test clock's one instance (xlioncore_test_clock.h): a fixed-step test run's virtual time.
+// (One clock for the whole process, though LIONCore is loaded more than once: every open Level runs its own copy of this DLL (LC000001.dll,
+// LC000002.dll...), each with its own statics. The first fixed-step runs froze because the editor ticked LIONCore.dll's clock while the game
+// read its Level copy's, always 0 (2026-12-21). So the time lives in a small block of memory named after the process, which every copy maps.)
+#if defined(_WIN32)
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+#endif
+#include <atomic>
+#include <cstdio>
 namespace xlioncore::test_clock
 {
-    static double s_Seconds = 0; static std::uint64_t s_Frames = 0;
-    double TestClockSeconds() noexcept { return s_Seconds; }
+    namespace
+    {
+        struct shared_clock { std::atomic<double> m_Seconds; std::atomic<std::uint64_t> m_Frames; };
+        shared_clock& Shared() noexcept
+        {
+            static shared_clock* const p = []() -> shared_clock*
+            {
+#if defined(_WIN32)
+                char Name[64]; std::snprintf(Name, sizeof(Name), "Local\\xlion_test_clock_%lu", static_cast<unsigned long>(GetCurrentProcessId()));
+                if (HANDLE h = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(shared_clock), Name))       // (zeroed; kept open for the process's life)
+                    if (void* v = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(shared_clock))) return static_cast<shared_clock*>(v);
+#endif
+                static shared_clock s{}; return &s;
+            }();
+            return *p;
+        }
+    }
+    double TestClockSeconds() noexcept { return Shared().m_Seconds.load(std::memory_order_acquire); }
     double TestClockTick() noexcept
     {
         const double Base = FrameDt(); if (Base <= 0) return 0.0;
-        const std::uint64_t N = ++s_Frames;
+        auto& S = Shared();
+        const std::uint64_t N = S.m_Frames.fetch_add(1) + 1;
         const double Dt = !Uneven() ? Base : (N % 10 == 0) ? 0.030 : (N % 7 == 0) ? 0.004 : Base;
-        s_Seconds += Dt; return Dt;
+        S.m_Seconds.store(S.m_Seconds.load(std::memory_order_relaxed) + Dt, std::memory_order_release);
+        return Dt;
     }
 }

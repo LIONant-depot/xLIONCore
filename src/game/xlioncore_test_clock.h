@@ -50,8 +50,8 @@ namespace xlioncore::test_clock
 #endif
         return s;
     }
-    // (one clock for the process: LIONCore.dll keeps it - an inline static here would be one copy per module, the exe ticking its own and the
-    // DLLs reading theirs, frozen; 2026-12-21's first determinism run never stepped)
+    // (one clock for the process: kept in memory named after the process (xlioncore_editor.cpp), because LIONCore itself is loaded once per
+    // open Level (LC000001.dll...) and any static here or there is one copy per module - 2026-12-21's first fixed-step runs froze on that)
     XLIONCORE_API double TestClockSeconds() noexcept;          // the virtual time, s since the first tick
     XLIONCORE_API double TestClockTick() noexcept;             // once a frame: moves it by one frame's dt (that dt; 0: not a fixed-step run)
 

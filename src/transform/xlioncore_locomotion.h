@@ -24,6 +24,8 @@ namespace xlioncore
         xmath::fvec3    m_Face          {0, 0, 0};      // a world direction to face (zero: face where it goes)
         xmath::fvec3    m_FeetVelocity  {0, 0, 0};      // (written by the animation: how fast its feet carry it this update, world)
         std::string     m_Action;                       // an action to play once by its clip's name (a kick, a dive); the game clears it to ask again
+        float           m_ActionSpeed = 1;              // (written by the animation: an action's MOMENTUM on the travel - the character controller's Move x this;
+                                                        // a strike from a run slows it, a shove carries it; not saved)
         std::string     m_Layer;                        // an UPPER-BODY action, by its clip's name, over whatever the legs do ("Name" or "Name,Bone"; the bone
                                                         // it starts at, a name or a role as "<spine>" - the default); the game clears it to ask again
         std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)

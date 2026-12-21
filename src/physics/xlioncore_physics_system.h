@@ -358,7 +358,17 @@ namespace xlioncore::physics
                 else if (pLoco) Move = xmath::fvec3(pLoco->m_Move.m_X, 0, pLoco->m_Move.m_Z);
                 if (C.m_bJumpRequest) bJump = !C.m_bJumpHeld;           // (a script's jump: a press this step, released the next)
                 if (pLoco && pLoco->m_ActionSpeed != 1) Move = Move * std::max(0.0f, pLoco->m_ActionSpeed);     // (an action's momentum: the animation's)
-                StepCharacter(C, Body.m_BodyId, Move, bJump, Dt);
+                // THE CLIP LEADS (Animation.ClipLead): a start or a stop clip carries the body at the clip's own speed, so its lean comes with the
+                // speed change and not after it. On the ground only; the velocity is already a person's, so it is held to it hard
+                const bool bDrive = pLoco && pLoco->m_DriveT > 0;
+                if (bDrive) pLoco->m_DriveT -= Dt;
+                if (bDrive && C.m_bGrounded && !bJump)
+                {
+                    const float G = C.m_DriveGain; C.m_DriveGain = 1.0f / Dt;
+                    StepCharacter(C, Body.m_BodyId, xmath::fvec3(pLoco->m_Drive.m_X, 0, pLoco->m_Drive.m_Z), bJump, Dt);
+                    C.m_DriveGain = G;
+                }
+                else StepCharacter(C, Body.m_BodyId, Move, bJump, Dt);
                 if (C.m_bJumpRequest && C.m_JumpTimer > 0) C.m_bJumpRequest = false;     // (it jumped)
             });
         }

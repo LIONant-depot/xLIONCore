@@ -26,6 +26,9 @@ namespace xlioncore
         std::string     m_Action;                       // an action to play once by its clip's name (a kick, a dive); the game clears it to ask again
         float           m_ActionSpeed = 1;              // (written by the animation: an action's MOMENTUM on the travel - the character controller's Move x this;
                                                         // a strike from a run slows it, a shove carries it; not saved)
+        xmath::fvec3    m_Drive         {0, 0, 0};      // (written by the animation while its CLIP LEADS the travel, Animation.ClipLead: the velocity the character
+        float           m_DriveT = 0;                   // controller holds the body to in place of Move, world; and how long it stays valid, s - counted down by the
+                                                        // controller, so an animation that stops updating gives the control back; not saved)
         std::string     m_Layer;                        // an UPPER-BODY action, by its clip's name, over whatever the legs do ("Name" or "Name,Bone"; the bone
                                                         // it starts at, a name or a role as "<spine>" - the default); the game clears it to ask again
         std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)

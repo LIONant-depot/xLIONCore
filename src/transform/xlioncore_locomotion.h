@@ -37,7 +37,7 @@ namespace xlioncore
 
         // One fixed step of the Course: its Move given where the character is now (Pos, world). An item "x,z,seconds" asks that Move for that
         // long; "@x,z,speed" walks to the point x,z at that speed (slowing over its last 0.3 m) and ends there - a course that comes back to a
-        // place whatever the body's speeding up and slowing down did. "!Name" asks the Action Name ("!" alone clears it, so the same
+        // place whatever the body's speeding up and slowing down did. "=x,z" asks the Face ("=" clears it), "!Name" asks the Action Name ("!" alone clears it, so the same
         // action can be asked again) and "^" a jump, both on the step they are reached, taking no time: skills shown on the same steps every run.
         // false: no Course or it has ended (Move zero)
         bool CourseStep(const xmath::fvec3& Pos, float Dt, xmath::fvec3& Move) noexcept
@@ -50,10 +50,16 @@ namespace xlioncore
                 auto b = m_Course.find(';', a); if (b == std::string::npos) b = m_Course.size();
                 auto Item = std::string_view(m_Course).substr(a, b - a); a = b + 1;
                 while (!Item.empty() && Item.front() == ' ') Item.remove_prefix(1);
-                if (!Item.empty() && (Item.front() == '!' || Item.front() == '^'))
+                if (!Item.empty() && (Item.front() == '!' || Item.front() == '^' || Item.front() == '='))
                 {
                     if (i++ < m_CourseI) continue;
                     if (Item.front() == '^') m_bCourseJump = true;
+                    else if (Item.front() == '=')
+                    {   // "=x,z": the Face asked (world); "=" alone clears it
+                        float f[2] = {}; int k = 0; std::size_t c = 1;
+                        while (k < 2 && c < Item.size()) { while (c < Item.size() && (Item[c] == ' ' || Item[c] == ',')) ++c; if (c >= Item.size()) break; const auto r = std::from_chars(Item.data() + c, Item.data() + Item.size(), f[k]); if (r.ec != std::errc{}) break; c = std::size_t(r.ptr - Item.data()); ++k; }
+                        m_Face = k == 2 ? xmath::fvec3(f[0], 0, f[1]) : xmath::fvec3(0, 0, 0);
+                    }
                     else { Item.remove_prefix(1); while (!Item.empty() && Item.back() == ' ') Item.remove_suffix(1); m_Action.assign(Item); }
                     ++m_CourseI; continue;
                 }
@@ -141,7 +147,7 @@ namespace xlioncore
             }
             , member_help<"The Locomotion States' inputs by name (the names its editor shows): Speed=1.2; Move Intent=1. The game or a visual script writes them every frame (a script's System: Out to the member In(\"Speed\")); the Animation's States read them">>
         , obj_member<"LookLead", &locomotion::m_LookLead, member_help<"Look first, then move: on a start from standing toward a side (more than 30 deg off its facing) the drawn body waits this long, in seconds, while the head turns there; the capsule (the player's control) moves at once and the body catches up within Animation.RootLagCap. 0: off; 0.1-0.15 reads natural (people lead with the head by ~0.1-0.25 s)"> >
-        , obj_member<"Course", &locomotion::m_Course, member_help<"A scripted Move for tests and demos: x,z,seconds; ... (world units per second), and @x,z,speed: walk to the point x,z at that speed; !Name asks the Action Name (! alone clears it), ^ jumps. Played on the physics' fixed step from when it is set, so the same Course gives the same inputs every run; a character controller then walks it as if a game had asked. Empty: none">>
+        , obj_member<"Course", &locomotion::m_Course, member_help<"A scripted Move for tests and demos: x,z,seconds; ... (world units per second), and @x,z,speed: walk to the point x,z at that speed; =x,z asks the Face (= alone clears it), !Name asks the Action Name (! alone clears it), ^ jumps. Played on the physics' fixed step from when it is set, so the same Course gives the same inputs every run; a character controller then walks it as if a game had asked. Empty: none">>
         , obj_member<"State", &locomotion::m_State, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state its Locomotion States are in now (the game may read it)">>
         , obj_member<"Events", &locomotion::m_Events, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state events of its last update, a line each (Exit Ground/Move/Walk, Enter Ground/Stop). A state's scripts are Systems that run when theirs fired">>
         )

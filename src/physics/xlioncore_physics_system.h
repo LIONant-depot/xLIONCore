@@ -345,6 +345,7 @@ namespace xlioncore::physics
                     const auto H = std::hash<std::string>{}(pLoco->m_Course);
                     if (H != pLoco->m_CourseHash) { pLoco->m_CourseHash = H; pLoco->m_CourseT = 0; pLoco->m_CourseI = 0; }
                     if (pLoco->m_CourseT >= 0) (void)pLoco->CourseStep(m_Backend.GetPosition(Body.m_BodyId), Dt, pLoco->m_Move);     // (ended: it stands)
+                    if (pLoco->m_bCourseJump) { pLoco->m_bCourseJump = false; C.m_bJumpRequest = true; }      // (the Course's "^": a script's jump)
                 }
                 if (C.m_bPlayer && !(pLoco && !pLoco->m_Course.empty()))
                 {

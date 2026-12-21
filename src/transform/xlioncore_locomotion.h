@@ -24,6 +24,8 @@ namespace xlioncore
         xmath::fvec3    m_Face          {0, 0, 0};      // a world direction to face (zero: face where it goes)
         xmath::fvec3    m_FeetVelocity  {0, 0, 0};      // (written by the animation: how fast its feet carry it this update, world)
         std::string     m_Action;                       // an action to play once by its clip's name (a kick, a dive); the game clears it to ask again
+        std::string     m_Layer;                        // an UPPER-BODY action, by its clip's name, over whatever the legs do ("Name" or "Name,Bone"; the bone
+                                                        // it starts at, a name or a role as "<spine>" - the default); the game clears it to ask again
         std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)
         std::string     m_State;                        // (written by the animation: its Locomotion States' active state)
         std::string     m_Events;                       // (written by the animation: its last update's state events, a line each: "Exit Ground/Move/Walk")
@@ -38,7 +40,7 @@ namespace xlioncore
         // One fixed step of the Course: its Move given where the character is now (Pos, world). An item "x,z,seconds" asks that Move for that
         // long; "@x,z,speed" walks to the point x,z at that speed (slowing over its last 0.3 m) and ends there - a course that comes back to a
         // place whatever the body's speeding up and slowing down did. "=x,z" asks the Face ("=" clears it), "!Name" asks the Action Name ("!" alone clears it, so the same
-        // action can be asked again) and "^" a jump, both on the step they are reached, taking no time: skills shown on the same steps every run.
+        // action can be asked again), "%Name" the upper-body Layer Name ("%" clears it) and "^" a jump, both on the step they are reached, taking no time: skills shown on the same steps every run.
         // false: no Course or it has ended (Move zero)
         bool CourseStep(const xmath::fvec3& Pos, float Dt, xmath::fvec3& Move) noexcept
         {
@@ -50,7 +52,7 @@ namespace xlioncore
                 auto b = m_Course.find(';', a); if (b == std::string::npos) b = m_Course.size();
                 auto Item = std::string_view(m_Course).substr(a, b - a); a = b + 1;
                 while (!Item.empty() && Item.front() == ' ') Item.remove_prefix(1);
-                if (!Item.empty() && (Item.front() == '!' || Item.front() == '^' || Item.front() == '='))
+                if (!Item.empty() && (Item.front() == '!' || Item.front() == '^' || Item.front() == '=' || Item.front() == '%'))
                 {
                     if (i++ < m_CourseI) continue;
                     if (Item.front() == '^') m_bCourseJump = true;
@@ -60,7 +62,7 @@ namespace xlioncore
                         while (k < 2 && c < Item.size()) { while (c < Item.size() && (Item[c] == ' ' || Item[c] == ',')) ++c; if (c >= Item.size()) break; const auto r = std::from_chars(Item.data() + c, Item.data() + Item.size(), f[k]); if (r.ec != std::errc{}) break; c = std::size_t(r.ptr - Item.data()); ++k; }
                         m_Face = k == 2 ? xmath::fvec3(f[0], 0, f[1]) : xmath::fvec3(0, 0, 0);
                     }
-                    else { Item.remove_prefix(1); while (!Item.empty() && Item.back() == ' ') Item.remove_suffix(1); m_Action.assign(Item); }
+                    else { const bool bLayer = Item.front() == '%'; Item.remove_prefix(1); while (!Item.empty() && Item.back() == ' ') Item.remove_suffix(1); (bLayer ? m_Layer : m_Action).assign(Item); }
                     ++m_CourseI; continue;
                 }
                 const bool bGo = !Item.empty() && Item.front() == '@'; if (bGo) Item.remove_prefix(1);
@@ -130,6 +132,7 @@ namespace xlioncore
         , obj_member<"Move", &locomotion::m_Move, member_help<"Where the game wants the character to go: a world velocity (units per second). An Animation on this entity or a child of it walks there">>
         , obj_member<"Face", &locomotion::m_Face, member_help<"A world direction to face while it goes (zero: it faces where it goes)">>
         , obj_member<"Action", &locomotion::m_Action, member_help<"An action to play once, by its clip's name (Kick, DiveLeft...): the animation plays it through, then walks again. Clear it before asking the same action again">>
+        , obj_member<"Layer", &locomotion::m_Layer, member_help<"An upper-body action, by its clip's name, played over whatever the legs do (a shove while running, a strike while strafing): \"Name\" or \"Name,Bone\" - the bone it starts at, a bone's name or a role as <spine> (the default). Clear it before asking the same one again">>
         , obj_member<"FeetVelocity", &locomotion::m_FeetVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: how fast its feet carry it this update (world). A game moving a physics body holds the body to it">>
         , obj_member<"Inputs", +[](locomotion& O, bool bRead, std::string& V)
             {

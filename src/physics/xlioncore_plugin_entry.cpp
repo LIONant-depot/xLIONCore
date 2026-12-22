@@ -90,13 +90,15 @@ void XScript_GetComponentDisplayInfo(xscript::pfn_component_display_visitor pVis
 
 namespace xlioncore::physics
 {
-    ray_hit CastRayClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation ) noexcept
+    static b3QueryFilter QueryFilter( bool bNoParts ) noexcept { auto F = b3DefaultQueryFilter(); if (bNoParts) F.maskBits &= ~kRagdollCategoryBit; return F; }
+
+    ray_hit CastRayClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation, bool bNoParts ) noexcept
     {
         ray_hit Out;
         auto* pGame   = game::From(GameMgr);
         auto* pSystem = pGame ? pGame->m_pPhysics : nullptr;
         if (!pSystem) return Out;
-        const auto R = b3World_CastRayClosest(pSystem->m_Backend.World(), b3Pos{ Origin.m_X, Origin.m_Y, Origin.m_Z }, b3Vec3{ Translation.m_X, Translation.m_Y, Translation.m_Z }, b3DefaultQueryFilter());
+        const auto R = b3World_CastRayClosest(pSystem->m_Backend.World(), b3Pos{ Origin.m_X, Origin.m_Y, Origin.m_Z }, b3Vec3{ Translation.m_X, Translation.m_Y, Translation.m_Z }, QueryFilter(bNoParts));
         if (!R.hit) return Out;
         Out.m_bHit = true;
         Out.m_Point = xmath::fvec3(float(R.point.x), float(R.point.y), float(R.point.z));
@@ -147,14 +149,14 @@ namespace xlioncore::physics
         b3Body_SetAwake(pS->m_HandBody, true);
     }
 
-    ray_hit CastShapeClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, const xmath::fvec3& Translation, std::uint64_t SkipEntity ) noexcept
+    ray_hit CastShapeClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, const xmath::fvec3& Translation, std::uint64_t SkipEntity, bool bNoParts ) noexcept
     {
         ray_hit Out;
         auto* pGame   = game::From(GameMgr);
         auto* pSystem = pGame ? pGame->m_pPhysics : nullptr;
         if (!pSystem) return Out;
         const auto EntityOf = [](b3ShapeId S) noexcept { return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(b3Body_GetUserData(b3Shape_GetBody(S)))); };
-        const auto H = physics::CastShapeClosest(pSystem->m_Backend.World(), Origin, Shape, Translation, b3DefaultQueryFilter(), [&](b3ShapeId S) { return SkipEntity && EntityOf(S) == SkipEntity; });
+        const auto H = physics::CastShapeClosest(pSystem->m_Backend.World(), Origin, Shape, Translation, QueryFilter(bNoParts), [&](b3ShapeId S) { return SkipEntity && EntityOf(S) == SkipEntity; });
         if (!H.m_bHit) return Out;
         Out = { true, H.m_Point, H.m_Normal, H.m_Fraction, EntityOf(H.m_Shape) };
         return Out;
@@ -177,13 +179,13 @@ namespace xlioncore::physics
         return n;
     }
 
-    int OverlapShape( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, std::uint64_t* pOut, int MaxOut ) noexcept
+    int OverlapShape( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, std::uint64_t* pOut, int MaxOut, bool bNoParts ) noexcept
     {
         auto* pGame   = game::From(GameMgr);
         auto* pSystem = pGame ? pGame->m_pPhysics : nullptr;
         if (!pSystem) return 0;
         std::vector<b3BodyId> Bodies;
-        physics::OverlapShape(pSystem->m_Backend.World(), Origin, Shape, Bodies);
+        physics::OverlapShape(pSystem->m_Backend.World(), Origin, Shape, Bodies, QueryFilter(bNoParts));
         for (int i = 0; i < int(Bodies.size()) && pOut && i < MaxOut; ++i) pOut[i] = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(b3Body_GetUserData(Bodies[std::size_t(i)])));
         return int(Bodies.size());
     }
@@ -289,6 +291,11 @@ namespace xlioncore::physics
         p->m_Size = Params.m_Size; p->m_bFollowAnimation = Params.m_bFollowAnimation; if (p->m_bFollowAnimation) xanimation::AnchorsFromPose(p->m_Graph, BoneCur);
         p->m_Runtime = xanimation::ActivateRagdoll(pSystem->m_Backend.World(), p->m_Graph, RestModel, BonePrev, BoneCur, Dt, Filter, Set); p->OpenStepLog();
         if (p->m_bFollowAnimation) xanimation::FollowAnimation(p->m_Runtime, p->m_Graph, BoneCur);
+        for (auto Id : p->m_Runtime.m_Box.m_Bodies)
+        {
+            std::vector<b3ShapeId> Sh(std::size_t(std::max(0, b3Body_GetShapeCount(Id)))); const int n = Sh.empty() ? 0 : b3Body_GetShapes(Id, Sh.data(), int(Sh.size()));
+            for (int k = 0; k < n; ++k) { auto F = b3Shape_GetFilter(Sh[std::size_t(k)]); F.categoryBits = kRagdollCategoryBit; b3Shape_SetFilter(Sh[std::size_t(k)], F, true); }
+        }
         if (pNote) *pNote = p->m_Runtime.m_Note;
         pSystem->m_Ragdolls.push_back(std::move(p));
         pSystem->UpdateSubSteps();

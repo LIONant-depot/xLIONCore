@@ -53,8 +53,9 @@ namespace xlioncore::physics
 
     // The closest shape a ray from Origin along Translation (its length is the reach) hits in the game's physics world (Box3D
     // b3World_CastRayClosest, the default filter; sensors and back faces are skipped). No game physics or nothing hit: m_bHit false.
-    // The feet's ground casts (K3) and any game query.
-    XLIONCORE_API ray_hit CastRayClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation ) noexcept;
+    // The feet's ground casts (K3) and any game query. bNoParts (here and below): the parts of ragdolls, live or hit shapes, are not there - a character
+    // asking where the walls and the ground are must not find its own arm, nor have it hide the wall behind
+    XLIONCORE_API ray_hit CastRayClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation, bool bNoParts = false ) noexcept;
 
     // The hand (the Play tools, Tomas 2026-11-19): HandGrab takes the DYNAMIC body the ray hits (false: none) at the hit point; HandPull pulls
     // that point toward Target with a spring of Hertz (its force capped at four times the weight of 60 kg or of the body, the larger: it
@@ -67,8 +68,8 @@ namespace xlioncore::physics
     // Translation - sensors and SkipEntity's bodies (0: none, e.g. the caster's own) left out; a shape that starts inside something hits at
     // fraction 0 - and the entities whose bodies overlap Shape at Origin (each once; returns how many, writes up to MaxOut). No game physics:
     // no hit, 0.
-    XLIONCORE_API ray_hit CastShapeClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, const xmath::fvec3& Translation, std::uint64_t SkipEntity = 0 ) noexcept;
-    XLIONCORE_API int     OverlapShape    ( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, std::uint64_t* pOut = nullptr, int MaxOut = 0 ) noexcept;
+    XLIONCORE_API ray_hit CastShapeClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, const xmath::fvec3& Translation, std::uint64_t SkipEntity = 0, bool bNoParts = false ) noexcept;
+    XLIONCORE_API int     OverlapShape    ( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, std::uint64_t* pOut = nullptr, int MaxOut = 0, bool bNoParts = false ) noexcept;
 
     // The solid hits (contact hit events: shapes with ContactEvents on, faster than 1 m/s) of the steps since the last call, in step order: the
     // two entities, where, the normal (from A to B), the approach speed, and an id unique in this game world (an interaction event id, R3b').

@@ -360,6 +360,12 @@ namespace xlioncore::physics
                 if (pLoco && pLoco->m_ActionSpeed != 1) Move = Move * std::max(0.0f, pLoco->m_ActionSpeed);     // (an action's momentum: the animation's)
                 // THE CLIP LEADS (Animation.ClipLead): a start or a stop clip carries the body at the clip's own speed, so its lean comes with the
                 // speed change and not after it. On the ground only; the velocity is already a person's, so it is held to it hard
+                if (pLoco) pLoco->m_bAir = !C.m_bGrounded && !C.m_bSliding && !pLoco->m_bGuide;
+                if (pLoco && (pLoco->m_bGuide || C.m_bGuided))
+                {
+                    StepGuided(C, Body.m_BodyId, pLoco->m_bGuide, pLoco->m_GuideSerial, pLoco->m_GuideAt, pLoco->m_GuideVel);
+                    if (pLoco->m_bGuide) { pLoco->m_DriveT = 0; C.m_bJumpRequest = false; return; }
+                }
                 const bool bDrive = pLoco && pLoco->m_DriveT > 0;
                 if (bDrive) pLoco->m_DriveT -= Dt;
                 if (bDrive && C.m_bGrounded && !bJump)

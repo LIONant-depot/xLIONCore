@@ -29,6 +29,12 @@ namespace xlioncore
         xmath::fvec3    m_Drive         {0, 0, 0};      // (written by the animation while its CLIP LEADS the travel, Animation.ClipLead: the velocity the character
         float           m_DriveT = 0;                   // controller holds the body to in place of Move, world; and how long it stays valid, s - counted down by the
                                                         // controller, so an animation that stops updating gives the control back; not saved)
+        // GUIDED (traversal): the animation carries the body along a path, over a fence or up a platform - through what it climbs, without gravity
+        bool            m_bGuide = false;               // (written by the animation; not saved)
+        std::uint32_t   m_GuideSerial = 0;              // (a new path)
+        xmath::fvec3    m_GuideAt       {0, 0, 0};      // where on the path, from where the body was as it began, world
+        xmath::fvec3    m_GuideVel      {0, 0, 0};      // and how fast
+        bool            m_bAir = false;                 // (written by the character controller: nothing under the feet; not saved)
         std::string     m_Layer;                        // an UPPER-BODY action, by its clip's name, over whatever the legs do ("Name" or "Name,Bone"; the bone
                                                         // it starts at, a name or a role as "<spine>" - the default); the game clears it to ask again
         std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)

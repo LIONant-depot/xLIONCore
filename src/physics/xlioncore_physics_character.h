@@ -40,6 +40,7 @@ namespace xlioncore::physics
         float   m_AirControl        = 0.2f;     // the share of MaxAcceleration in the air
         float   m_MaxPushForce      = 1.0f;     // x m g: the most the feet push sideways (friction): heavy crates and loads win
         float   m_RideGap           = 0.10f;    // m: the capsule's bottom floats this high over the ground (the step it walks up)
+        bool    m_bGuided = false; std::uint32_t m_GuideSerial = 0; std::uint64_t m_GuideMask = ~0ull; float m_GuideGravity = 1; xmath::fvec3 m_GuideFrom{ 0, 0, 0 }, m_GuideOut{ 0, 0, 0 };     // (StepGuided's; not saved)
         float   m_MaxStepHeight     = 0.40f;    // m: the tallest ground it steps onto (Unreal's MaxStepHeight 45 cm); taller is a wall
         float   m_ProbeLength       = 0.35f;    // m below the ride height the ray still finds ground (down a step, a slope)
         float   m_SupportHertz      = 5.0f;     // the ground spring
@@ -191,6 +192,31 @@ namespace xlioncore::physics
     inline constexpr std::uint64_t kProjectileCategoryBit = 1ull << 61;
     inline constexpr std::uint64_t kProjectileMaskBits    = ~(1ull << 62);
     inline constexpr std::uint64_t kCarrierCategoryBit = 1ull << 62;     // a CharacterController's capsule: its ONLY category bit (Box3D's default is all ones), so feet casts skip categoryBits == this
+
+    // GUIDED (Locomotion.Guide): the body follows the animation's path, colliding with nothing and weightless; at its end both come back.
+    // The path's own velocity carries it and its place only corrects: the place is sampled on frames, not steps, and would shake it
+    inline void StepGuided(character_controller& C, b3BodyId Body, bool bGuide, std::uint32_t Serial, const xmath::fvec3& At, const xmath::fvec3& Vel) noexcept
+    {
+        if (B3_IS_NULL(Body) || bGuide == C.m_bGuided && !bGuide) return;
+        const b3Pos O = b3Body_GetPosition(Body);
+        if (bGuide != C.m_bGuided)
+        {
+            b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
+            for (int i = 0; i < n; ++i)
+            {
+                b3Filter F = b3Shape_GetFilter(Sh[i]); if (bGuide && i == 0) C.m_GuideMask = F.maskBits;
+                F.maskBits = bGuide ? 0 : C.m_GuideMask; b3Shape_SetFilter(Sh[i], F, true);
+            }
+            if (bGuide) C.m_GuideGravity = b3Body_GetGravityScale(Body);
+            b3Body_SetGravityScale(Body, bGuide ? 0.0f : C.m_GuideGravity);
+            if (!bGuide) b3Body_SetLinearVelocity(Body, b3Vec3{ C.m_GuideOut.m_X, 0, C.m_GuideOut.m_Z });      // (it leaves at the path's speed, without the correction)
+            C.m_bGuided = bGuide; C.m_GuideSerial = Serial - 1;
+        }
+        if (!bGuide) return;
+        if (Serial != C.m_GuideSerial) { C.m_GuideSerial = Serial; C.m_GuideFrom = xmath::fvec3(float(O.x), float(O.y), float(O.z)); }
+        const auto E = C.m_GuideFrom + At - xmath::fvec3(float(O.x), float(O.y), float(O.z)); const auto V = Vel + E * 10.0f;
+        C.m_GuideOut = Vel; b3Body_SetAwake(Body, true); b3Body_SetLinearVelocity(Body, b3Vec3{ V.m_X, V.m_Y, V.m_Z });
+    }
 
     // One physics step of a character controller on its body (the physics system, before each step). Move: the wanted velocity on the
     // ground (world, horizontal) - the stick's or Locomotion's; Jump: the button this step.

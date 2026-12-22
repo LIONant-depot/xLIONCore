@@ -328,6 +328,7 @@ namespace xlioncore::physics
         // steps a frame (a Debug editor under 30 fps, or a busy PC) it overshot, and the error doubled each frame until the ragdoll exploded
         // The character controllers (xlioncore_physics_character.h), right before each physics step: the player's stick or the entity's
         // Locomotion.Move is the wanted velocity; the controller writes Locomotion.Move back so the animation walks where the body goes.
+        std::vector<std::pair<std::uint64_t, xmath::fvec3>> m_Lockables;
         void StepCharacters(const game* pGame) noexcept
         {
             if (!pGame) return;
@@ -336,6 +337,8 @@ namespace xlioncore::physics
             auto Set = Search(Q);
             const auto& In = pGame->m_Input;
             const float Dt = pGame->m_Time.m_FixedDeltaTime;
+            m_Lockables.clear();                                    // (where every character is: whom the player's Lock faces)
+            Foreach(Set, [&](const xecs::component::entity& Entity, physics_body& Body, character_controller&) noexcept { if (!Entity.isZombie() && !B3_IS_NULL(Body.m_BodyId)) m_Lockables.emplace_back(Entity.m_Value, m_Backend.GetPosition(Body.m_BodyId)); });
             Foreach(Set, [&](const xecs::component::entity& Entity, physics_body& Body, character_controller& C, xlioncore::locomotion* pLoco) noexcept
             {
                 if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId) || b3Body_GetType(Body.m_BodyId) != b3_dynamicBody) return;
@@ -356,6 +359,26 @@ namespace xlioncore::physics
                     if (pLoco) pLoco->m_Move = Move;
                 }
                 else if (pLoco) Move = xmath::fvec3(pLoco->m_Move.m_X, 0, pLoco->m_Move.m_Z);
+                if (const bool bCourse = pLoco && !pLoco->m_Course.empty(); pLoco && !pLoco->m_PlayerActions.empty() && (C.m_bPlayer || bCourse))
+                {
+                    const auto Buttons = bCourse ? pLoco->m_CourseButtons : In.m_Buttons; const bool bStands = Move.Length() < 0.3f;
+                    if (!pLoco->ActionOf(game::input::JUMP, bStands).empty()) bJump = false;       // (the jump is a clip's)
+                    pLoco->ButtonStep(Buttons, bStands);
+                    if (Buttons & game::input::LOCK)
+                    {
+                        const auto At = m_Backend.GetPosition(Body.m_BodyId); const xmath::fvec3* pTo = nullptr;
+                        if (pLoco->m_bLocked) { for (auto& [E, Q] : m_Lockables) if (E == pLoco->m_LockOn) pTo = &Q; }
+                        else
+                        {
+                            float Near = 12.0f; pLoco->m_LockOn = 0;
+                            for (auto& [E, Q] : m_Lockables) if (const float d = (Q - At).Length(); E != Entity.m_Value && d < Near) { Near = d; pTo = &Q; pLoco->m_LockOn = E; }
+                        }
+                        if (pTo) { const xmath::fvec3 F(pTo->m_X - At.m_X, 0, pTo->m_Z - At.m_Z); if (F.Length() > 0.2f) pLoco->m_Face = F * (1.0f / F.Length()); pLoco->m_bLocked = true; }
+                    }
+                    else if (pLoco->m_bLocked) { pLoco->m_Face = xmath::fvec3(0, 0, 0); pLoco->m_bLocked = false; }
+                }
+                if (pLoco && pLoco->m_SteerT > 0) { pLoco->m_SteerT -= Dt; Move = pLoco->m_Steer; pLoco->m_Move = Move; pLoco->m_Face = pLoco->m_SteerFace; pLoco->m_bSteered = true; }     // (the last steps to an action's place)
+                else if (pLoco && pLoco->m_bSteered) { pLoco->m_bSteered = false; if (!pLoco->m_bLocked) pLoco->m_Face = xmath::fvec3(0, 0, 0); }
                 if (C.m_bJumpRequest) bJump = !C.m_bJumpHeld;           // (a script's jump: a press this step, released the next)
                 if (pLoco && pLoco->m_ActionSpeed != 1) Move = Move * std::max(0.0f, pLoco->m_ActionSpeed);     // (an action's momentum: the animation's)
                 // THE CLIP LEADS (Animation.ClipLead): a start or a stop clip carries the body at the clip's own speed, so its lean comes with the
@@ -370,9 +393,10 @@ namespace xlioncore::physics
                 if (bDrive) pLoco->m_DriveT -= Dt;
                 if (bDrive && C.m_bGrounded && !bJump)
                 {
-                    const float G = C.m_DriveGain; C.m_DriveGain = 1.0f / Dt;
+                    const float G = C.m_DriveGain, Ma = C.m_MaxAcceleration, Mp = C.m_MaxPushForce, Sg = C.m_ShoeGrip, K = pLoco->m_DrivePush; C.m_DriveGain = 1.0f / Dt;
+                    C.m_MaxAcceleration = Ma * K; C.m_MaxPushForce = Mp * K; C.m_ShoeGrip = Sg * K;
                     StepCharacter(C, Body.m_BodyId, xmath::fvec3(pLoco->m_Drive.m_X, 0, pLoco->m_Drive.m_Z), bJump, Dt);
-                    C.m_DriveGain = G;
+                    C.m_DriveGain = G; C.m_MaxAcceleration = Ma; C.m_MaxPushForce = Mp; C.m_ShoeGrip = Sg;
                 }
                 else StepCharacter(C, Body.m_BodyId, Move, bJump, Dt);
                 if (C.m_bJumpRequest && C.m_JumpTimer > 0) C.m_bJumpRequest = false;     // (it jumped)

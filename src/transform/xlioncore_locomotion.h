@@ -8,6 +8,7 @@
 // that moves a physics body holds the body to FeetVelocity: the body goes where the feet go, and the feet do not slide.
 #include "dependencies/xECSV2/src/xecs.h"
 #include "dependencies/xmath/source/xmath.h"
+#include "../game/xlioncore_game.h"
 #include "plugins/xscript_module.plugin/source/Runtime/xscript_registration.h"
 #include <string>
 #include <vector>
@@ -45,6 +46,44 @@ namespace xlioncore
         int             m_CourseI = 0;                  // (the Course's current item)
         std::size_t     m_CourseHash = 0;               // (the Course it is playing: a new one starts over)
         bool            m_bCourseJump = false;          // (the Course asked a jump this step: "^"; the character controller takes it; not saved)
+        // THE PLAYER'S BUTTONS as actions: "Action=Traverse; Strike=Strike; Jump=RunJump|JumpInPlace" - the Action each one asks while it is held
+        // (the second name: when it stands still). Lock is always the lock-on. Read by the character controller while the player drives it
+        std::string     m_PlayerActions;
+        std::uint32_t   m_CourseButtons = 0;            // (the buttons a Course holds: "&Strike"; not saved)
+        std::uint32_t   m_HeldButtons = 0;              // (last step's; not saved)
+        std::uint64_t   m_LockOn = 0;                   // (the entity it is locked on; not saved)
+        bool            m_bLocked = false, m_bButtonAct = false;    // (the Face, the Action are the buttons'; not saved)
+        // THE LAST STEPS: an action the player holds that needs an exact place (a partner's ledge) walks it there, a step away or two; the stick is not asked to
+        xmath::fvec3    m_Steer{ 0, 0, 0 }, m_SteerFace{ 0, 0, 0 };     // (m/s, world; the way to face there; not saved)
+        float           m_SteerT = 0;                   // (s it is still asked: the animation asks it again each frame; not saved)
+        bool            m_bSteered = false;             // (the Face is the last steps'; not saved)
+        float           m_DrivePush = 1;                // (x the character's own acceleration, push and grip while the Drive holds: a kick's lunge is not the stick's 8 m/s^2; not saved)
+        static std::uint32_t ButtonOf(std::string_view N) noexcept
+        {
+            using I = game::input; constexpr std::pair<std::string_view, std::uint32_t> T[] = { { "Jump", I::JUMP }, { "Action", I::ACTION }, { "Strike", I::STRIKE }, { "Roll", I::ROLL }, { "Lock", I::LOCK }, { "Team", I::TEAM } };
+            for (auto& [n, b] : T) if (n == N) return b;
+            return 0;
+        }
+        // The Action of that button ("" when it has none)
+        std::string_view ActionOf(std::uint32_t Button, bool bStands) const noexcept
+        {
+            const auto Trim = [](std::string_view s) { while (!s.empty() && s.front() == ' ') s.remove_prefix(1); while (!s.empty() && s.back() == ' ') s.remove_suffix(1); return s; };
+            for (std::string_view R = m_PlayerActions; !R.empty();)
+            {
+                const auto e = R.find(';'); const auto I = R.substr(0, e); R = e == R.npos ? std::string_view{} : R.substr(e + 1);
+                const auto q = I.find('='); if (q == I.npos || ButtonOf(Trim(I.substr(0, q))) != Button) continue;
+                const auto V = I.substr(q + 1); const auto b = V.find('|'); return Trim(b == V.npos ? V : bStands ? V.substr(b + 1) : V.substr(0, b));
+            }
+            return {};
+        }
+        // One step of the buttons: a press asks its Action, letting go clears it (what is already playing plays on; what waits for its place - a ledge, a partner - is let go)
+        void ButtonStep(std::uint32_t Buttons, bool bStands)
+        {
+            const auto Down = Buttons & ~m_HeldButtons; m_HeldButtons = Buttons;
+            for (std::uint32_t b = game::input::JUMP; b <= game::input::TEAM; b <<= 1)
+                if (Down & b) if (const auto N = ActionOf(b, bStands); !N.empty()) { m_Action.assign(N); m_bButtonAct = true; return; }
+            if (m_bButtonAct && !(Buttons & (game::input::JUMP | game::input::ACTION | game::input::STRIKE | game::input::ROLL | game::input::TEAM))) { m_Action.clear(); m_bButtonAct = false; }
+        }
         float           m_LookLead = 0;                 // look first, then move (R253): on a start from standing toward a side the DRAWN body waits this long (s) while
                                                         // the head turns (Animation, FollowParent); the capsule - the player's control - moves at once
 
@@ -63,10 +102,11 @@ namespace xlioncore
                 auto b = m_Course.find(';', a); if (b == std::string::npos) b = m_Course.size();
                 auto Item = std::string_view(m_Course).substr(a, b - a); a = b + 1;
                 while (!Item.empty() && Item.front() == ' ') Item.remove_prefix(1);
-                if (!Item.empty() && (Item.front() == '!' || Item.front() == '^' || Item.front() == '=' || Item.front() == '%'))
+                if (!Item.empty() && (Item.front() == '!' || Item.front() == '^' || Item.front() == '=' || Item.front() == '%' || Item.front() == '&'))
                 {
                     if (i++ < m_CourseI) continue;
                     if (Item.front() == '^') m_bCourseJump = true;
+                    else if (Item.front() == '&') m_CourseButtons = ButtonOf(Item.substr(1, Item.find_first_of("+ ", 1) - 1)) | (Item.find('+') != Item.npos ? game::input::LOCK : 0u);      // ("&Strike", "&Strike+": Lock held too, "&": let go)
                     else if (Item.front() == '=')
                     {   // "=x,z": the Face asked (world); "=" alone clears it
                         float f[2] = {}; int k = 0; std::size_t c = 1;
@@ -162,6 +202,7 @@ namespace xlioncore
             , member_help<"The Locomotion States' inputs by name (the names its editor shows): Speed=1.2; Move Intent=1. The game or a visual script writes them every frame (a script's System: Out to the member In(\"Speed\")); the Animation's States read them">>
         , obj_member<"LookLead", &locomotion::m_LookLead, member_help<"Look first, then move: on a start from standing toward a side (more than 30 deg off its facing) the drawn body waits this long, in seconds, while the head turns there; the capsule (the player's control) moves at once and the body catches up within Animation.RootLagCap. 0: off; 0.1-0.15 reads natural (people lead with the head by ~0.1-0.25 s)"> >
         , obj_member<"Course", &locomotion::m_Course, member_help<"A scripted Move for tests and demos: x,z,seconds; ... (world units per second), and @x,z,speed: walk to the point x,z at that speed; =x,z asks the Face (= alone clears it), !Name asks the Action Name (! alone clears it), ^ jumps. Played on the physics' fixed step from when it is set, so the same Course gives the same inputs every run; a character controller then walks it as if a game had asked. Empty: none">>
+        , obj_member<"PlayerActions", &locomotion::m_PlayerActions, member_help<"What the player's buttons do, by name: Action=Traverse; Strike=Strike; Roll=Landing_Roll_toRun; Team=Pair:PullUp; Jump=Jump_fromRun_toRun|Jump_InPlace_WholeSequence. Each asks that Action when it is pressed; Traverse and Pair wait for their place while it is held; the name after | is used standing still. Keys: Action E, Strike F, Roll Q, Team G, Jump Space, Lock R; pad: X, Y, right shoulder, left shoulder, A, left trigger. Lock keeps the character facing the nearest other one. Empty: the buttons only jump and crouch">>
         , obj_member<"State", &locomotion::m_State, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state its Locomotion States are in now (the game may read it)">>
         , obj_member<"Events", &locomotion::m_Events, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state events of its last update, a line each (Exit Ground/Move/Walk, Enter Ground/Stop). A state's scripts are Systems that run when theirs fired">>
         )

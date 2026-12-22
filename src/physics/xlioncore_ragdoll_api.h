@@ -27,6 +27,7 @@ namespace xlioncore::physics
         float   m_JointHertz        = 240.0f;   // capped by Box3D at a quarter of the sub-step rate
         float   m_Size              = 1.7f;     // m: the character's height (the sleep threshold, the teleport distance)
         int     m_SubSteps          = 16;
+        bool    m_bFollowAnimation  = false;    // the bones without a body (clavicles) and the joints on them follow the tracked animation, not the rest pose
     };
 
     struct ragdoll_stats
@@ -115,7 +116,10 @@ namespace xlioncore::physics
 
     // R3b' (contract 2.2): an interaction event on a ragdoll - Impulse (N s) at the world Point, on the body nearest it, applied right
     // before the next physics step and only once per EventId in this game world (the ledger: the same event sent again is dropped and logged)
-    XLIONCORE_API void HitRagdoll( xecs::game_mgr::instance& GameMgr, ragdoll& Ragdoll, std::uint64_t EventId, const xmath::fvec3& Point, const xmath::fvec3& Impulse ) noexcept;
+    XLIONCORE_API int  HitRagdoll( xecs::game_mgr::instance& GameMgr, ragdoll& Ragdoll, std::uint64_t EventId, const xmath::fvec3& Point, const xmath::fvec3& Impulse ) noexcept;     // (returns the body it lands on, -1: none)
+    // FollowAnimation: how far each joint is from the pose it was driven to (per body of the graph, in its bone's frame: xanimation::MeasureGive),
+    // Alpha between the last two steps. False: no step yet
+    XLIONCORE_API bool RagdollGive( const ragdoll& Ragdoll, float Alpha, std::span<xmath::fquat> PerBody ) noexcept;
 
     // The ragdoll's bodies never touch Entity's body (contract 2.6: no double collision coverage - a player's capsule and the Lilly's ragdoll
     // inside it are the same character). Box3D filter joints, gone with the ragdoll. Entity without a body: nothing.

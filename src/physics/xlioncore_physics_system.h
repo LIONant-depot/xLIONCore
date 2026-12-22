@@ -24,6 +24,7 @@
 #include "plugins/xgeom_static.plugin/source/xgeom_static.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_ragdoll_runtime.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_balancer.h"
+#include "dependencies/xAnimation/source/physical/xanimation_firmness.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_gait.h"
 #include "dependencies/xAnimation/source/motion/xanimation_rhythm.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_clip_tracker.h"
@@ -73,7 +74,10 @@ namespace xlioncore::physics
     // A ragdoll of this world (xlioncore_ragdoll_api.h): its own copy of the body graph (the runtime points at it), captured after every step
     struct ragdoll
     {
-        xanimation::body_graph      m_Graph;
+        xanimation::body_graph      m_Graph;        // (its own copy: FollowAnimation moves its joints' anchors with the animation)
+        bool                        m_bFollowAnimation = false;
+        float                       m_Size = 1.7f;                  // (ragdoll_params::m_Size)
+        std::vector<xmath::fquat>   m_GivePrev, m_GiveCur;          // (FollowAnimation: each body's give after the last two steps, xanimation::MeasureGive)
         xanimation::ragdoll_runtime m_Runtime;
         int                         m_SubSteps = 4;
         b3BodyId                    m_PullAnchor = b3_nullBodyId;   // the editor's hand (PullRagdollBody): a static anchor and a motor joint to the grabbed body
@@ -219,6 +223,7 @@ namespace xlioncore::physics
         void MeasureTracking(void) noexcept
         {
             const auto& Now = m_Runtime.m_Cur;
+            if (m_bFollowAnimation && m_TrackTarget.size() == Now.size()) { std::swap(m_GivePrev, m_GiveCur); xanimation::MeasureGive(m_Graph, m_TrackTarget, Now, m_GiveCur); }
             if (m_TrackTarget.size() != Now.size() || Now.empty() || m_Graph.m_Joints.empty()) return;
             const auto Angle = [](const xmath::fquat& A, const xmath::fquat& B) noexcept { return 2 * std::acos(std::min(1.0f, std::abs(A.Dot(B)))); };
             double W = 0, J = 0;

@@ -286,7 +286,9 @@ namespace xlioncore::physics
         xanimation::ragdoll_runtime_settings Set;
         Set.m_Box.m_PassiveStiffness = Params.m_PassiveStiffness; Set.m_Box.m_FrictionFactor = Params.m_FrictionFactor; Set.m_Box.m_JointHertz = Params.m_JointHertz;
         Set.m_Size = Params.m_Size;
+        p->m_Size = Params.m_Size; p->m_bFollowAnimation = Params.m_bFollowAnimation; if (p->m_bFollowAnimation) xanimation::AnchorsFromPose(p->m_Graph, BoneCur);
         p->m_Runtime = xanimation::ActivateRagdoll(pSystem->m_Backend.World(), p->m_Graph, RestModel, BonePrev, BoneCur, Dt, Filter, Set); p->OpenStepLog();
+        if (p->m_bFollowAnimation) xanimation::FollowAnimation(p->m_Runtime, p->m_Graph, BoneCur);
         if (pNote) *pNote = p->m_Runtime.m_Note;
         pSystem->m_Ragdolls.push_back(std::move(p));
         pSystem->UpdateSubSteps();
@@ -341,6 +343,7 @@ namespace xlioncore::physics
             Cur[i]  = xanimation::BodyFromBone(BoneCur[b],  G.m_Bodies[i]);
             Prev[i] = xanimation::BodyFromBone(BonePrev[b], G.m_Bodies[i]);
         }
+        if (R.m_bFollowAnimation) xanimation::FollowAnimation(R.m_Runtime, R.m_Graph, BoneCur);
         if (P.m_bSupported)
         {
             const auto Root = Box.m_Bodies[0];
@@ -616,7 +619,7 @@ namespace xlioncore::physics
         }
     }
 
-    void HitRagdoll( xecs::game_mgr::instance& /*GameMgr*/, ragdoll& R, std::uint64_t EventId, const xmath::fvec3& Point, const xmath::fvec3& Impulse ) noexcept
+    int HitRagdoll( xecs::game_mgr::instance& /*GameMgr*/, ragdoll& R, std::uint64_t EventId, const xmath::fvec3& Point, const xmath::fvec3& Impulse ) noexcept
     {
         const auto& Bodies = R.m_Runtime.m_Box.m_Bodies;
         int Best = -1; float BestD = 1e30f;
@@ -626,7 +629,33 @@ namespace xlioncore::physics
             const float d = (xmath::fvec3(float(C.x), float(C.y), float(C.z)) - Point).LengthSq();
             if (d < BestD) { BestD = d; Best = int(i); }
         }
+        if (R.m_bFollowAnimation && Best >= 0)
+        {   // A blow aimed by an animation: the parts near its point share it, nearest first, each up to 4 m/s (all of it on the nearest one threw a
+            // 2 kg clavicle and left the chest alone). Its point is on each part, not beside it. Returned: the part that takes most of it
+            std::vector<std::pair<float, int>> Near; const float J = Impulse.Length(); float Left = J, Most = 0;
+            for (std::size_t i = 0; i < Bodies.size(); ++i) { const auto C = b3Body_GetWorldCenter(Bodies[i]); Near.push_back({ (xmath::fvec3(float(C.x), float(C.y), float(C.z)) - Point).Length(), int(i) }); }
+            std::sort(Near.begin(), Near.end());
+            for (std::size_t k = 0; k < Near.size() && Left > 1e-3f; ++k)
+            {
+                const auto [d, i] = Near[k]; if (k > 0 && d > 0.25f * R.m_Size) break;
+                if (b3Body_GetType(Bodies[std::size_t(i)]) != b3_dynamicBody && b3Body_GetMass(Bodies[std::size_t(i)]) <= 0) continue;
+                const float Take = std::min(Left, 4.0f * b3Body_GetMass(Bodies[std::size_t(i)])); if (Take <= 0) continue;
+                const auto C = b3Body_GetWorldCenter(Bodies[std::size_t(i)]); const xmath::fvec3 At(float(C.x), float(C.y), float(C.z));
+                R.m_Hits.push_back({ EventId * 64 + k, i, At + (Point - At) * (std::min(d, 0.08f) / std::max(d, 1e-4f)), Impulse * (Take / J) });      // (the ledger: one id per part)
+                Left -= Take; if (Take > Most) { Most = Take; Best = i; }
+            }
+            return Best;
+        }
         R.m_Hits.push_back({ EventId, Best, Point, Impulse });
+        return Best;
+    }
+
+    bool RagdollGive( const ragdoll& R, float Alpha, std::span<xmath::fquat> PerBody ) noexcept
+    {
+        if (R.m_GiveCur.empty() || PerBody.size() != R.m_GiveCur.size()) return false;
+        const xmath::fquat None(0, 0, 0, 1); const float t = std::clamp(Alpha, 0.0f, 1.0f);
+        for (std::size_t i = 0; i < PerBody.size(); ++i) PerBody[i] = xmath::fquat::SlerpAccurate(R.m_GivePrev.size() == PerBody.size() ? R.m_GivePrev[i] : None, R.m_GiveCur[i], t).NormalizeSafeCopy();
+        return true;
     }
 
     xanimation::rigid RagdollRootBody( const ragdoll& R, float Alpha ) noexcept

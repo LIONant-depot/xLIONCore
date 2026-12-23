@@ -231,7 +231,9 @@ namespace xlioncore::physics
             b3MotionLocks L{}; L.angularX = L.angularY = L.angularZ = true; b3Body_SetMotionLocks(Body, L); C.m_bLocked = true;
             b3Body_SetMassData(Body, Md);
             b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
-            for (int i = 0; i < n; ++i) { b3Filter F = b3Shape_GetFilter(Sh[i]); F.categoryBits = kCarrierCategoryBit; b3Shape_SetFilter(Sh[i], F, false); }
+            for (int i = 0; i < n; ++i) { b3Filter F = b3Shape_GetFilter(Sh[i]); F.categoryBits = kCarrierCategoryBit; F.maskBits &= ~kRagdollCategoryBit; b3Shape_SetFilter(Sh[i], F, false); b3Shape_SetFriction(Sh[i], 0); }
+            // (no friction: it floats over the ground and the drive below is its grip; with it a man stepping out of a runner's way took the runner along)
+            // (nor do its ground probe and its headroom ray, which take this mask, meet anyone's body parts: a man being kicked stepped up onto the kicker's leg, 4 cm a step)
         }
         const float m = b3Body_GetMass(Body), g = 9.81f; C.m_BodyMass = m;
         if (m <= 0) return;

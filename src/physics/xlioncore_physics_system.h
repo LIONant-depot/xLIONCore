@@ -75,6 +75,7 @@ namespace xlioncore::physics
     struct ragdoll
     {
         xanimation::body_graph      m_Graph;        // (its own copy: FollowAnimation moves its joints' anchors with the animation)
+        bool                        m_bPushBodies = true;           // (hit shapes: do they touch other ragdolls' parts)
         bool                        m_bFollowAnimation = false;
         float                       m_Size = 1.7f;                  // (ragdoll_params::m_Size)
         std::vector<xmath::fquat>   m_GivePrev, m_GiveCur;          // (FollowAnimation: each body's give after the last two steps, xanimation::MeasureGive)

@@ -614,9 +614,19 @@ namespace xlioncore::physics
         }
     }
 
-    void MoveRagdollHitShapes( ragdoll& R, std::span<const xanimation::rigid> BoneCur, float Dt ) noexcept
+    void MoveRagdollHitShapes( ragdoll& R, std::span<const xanimation::rigid> BoneCur, float Dt, bool bPushBodies ) noexcept
     {
         const auto& G = R.m_Graph; auto& Box = R.m_Runtime.m_Box;
+        if (bPushBodies != R.m_bPushBodies)
+        {
+            R.m_bPushBodies = bPushBodies;
+            for (auto B : Box.m_Bodies)
+            {
+                if (!b3Body_IsValid(B)) continue;
+                std::vector<b3ShapeId> Sh(std::size_t(std::max(0, b3Body_GetShapeCount(B)))); const int n = Sh.empty() ? 0 : b3Body_GetShapes(B, Sh.data(), int(Sh.size()));
+                for (int k = 0; k < n; ++k) { auto F = b3Shape_GetFilter(Sh[std::size_t(k)]); if (F.maskBits == 0) continue; F.maskBits = bPushBodies ? F.maskBits | kRagdollCategoryBit : F.maskBits & ~kRagdollCategoryBit; b3Shape_SetFilter(Sh[std::size_t(k)], F, true); }
+            }
+        }
         if (Dt <= 0 || G.m_Bodies.size() != Box.m_Bodies.size()) return;
         for (std::size_t i = 0; i < G.m_Bodies.size(); ++i)
         {

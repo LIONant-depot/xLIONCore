@@ -358,7 +358,9 @@ namespace xlioncore::physics
                 }
                 if (C.m_bPlayer && !(pLoco && !pLoco->m_Course.empty()))
                 {
-                    const float Sp = (In.m_Buttons & game::input::RUN) ? C.m_RunSpeed : C.m_WalkSpeed;
+                    const bool bClips = C.m_bClipSpeeds && pLoco && pLoco->m_ClipWalk > 0;      // (as fast as its own clips go: the feet then need no stretching)
+                    C.m_WalkNow = bClips ? pLoco->m_ClipWalk : C.m_WalkSpeed;
+                    const float Sp = !(In.m_Buttons & game::input::RUN) ? C.m_WalkNow : bClips ? std::max(pLoco->m_ClipRun, pLoco->m_ClipWalk) : C.m_RunSpeed;
                     Move = xmath::fvec3(In.m_MoveWorld[0], 0, In.m_MoveWorld[1]) * Sp;
                     bJump = (In.m_Buttons & game::input::JUMP) != 0;
                     C.m_bCrouch = (In.m_Buttons & game::input::CROUCH) != 0;

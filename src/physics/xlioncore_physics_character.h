@@ -32,6 +32,7 @@ namespace xlioncore::physics
         };
 
         bool    m_bPlayer           = true;     // the game's input drives it (WASD / stick, camera-relative; Shift runs; Space jumps); off: Locomotion.Move
+        bool    m_bClipSpeeds       = true;     // it walks and runs at the speeds of its own walk and run clips (Locomotion.ClipWalk/ClipRun); without them, at these:
         float   m_WalkSpeed         = 1.4f;     // m/s at full stick
         float   m_RunSpeed          = 3.5f;     // m/s with Run
         float   m_MaxAcceleration   = 8.0f;     // m/s^2 toward the wanted velocity
@@ -40,6 +41,7 @@ namespace xlioncore::physics
         float   m_AirControl        = 0.2f;     // the share of MaxAcceleration in the air
         float   m_MaxPushForce      = 1.0f;     // x m g: the most the feet push sideways (friction): heavy crates and loads win
         float   m_RideGap           = 0.10f;    // m: the capsule's bottom floats this high over the ground (the step it walks up)
+        float   m_WalkNow = 0;                  // (runtime: the walk's speed it uses; 0: WalkSpeed)
         bool    m_bGuided = false; std::uint32_t m_GuideSerial = 0; std::uint64_t m_GuideMask = ~0ull; float m_GuideGravity = 1; xmath::fvec3 m_GuideFrom{ 0, 0, 0 }, m_GuideOut{ 0, 0, 0 };     // (StepGuided's; not saved)
         float   m_MaxStepHeight     = 0.40f;    // m: the tallest ground it steps onto (Unreal's MaxStepHeight 45 cm); taller is a wall
         float   m_ProbeLength       = 0.35f;    // m below the ride height the ray still finds ground (down a step, a slope)
@@ -101,8 +103,9 @@ namespace xlioncore::physics
         XPROPERTY_DEF
         ( "CharacterController", character_controller
         , obj_member<"Player", &character_controller::m_bPlayer, member_help<"The game's input drives it (WASD or the left stick, turned by the Play camera; Shift runs; Space jumps). Off: the entity's Locomotion.Move does">>
-        , obj_member<"WalkSpeed", &character_controller::m_WalkSpeed, member_help<"m/s at full stick">>
-        , obj_member<"RunSpeed", &character_controller::m_RunSpeed, member_help<"m/s with Run held">>
+        , obj_member<"SpeedsFromClips", &character_controller::m_bClipSpeeds, member_help<"It walks and runs as fast as its own walk and run clips do. Off, or with no such clips: at WalkSpeed and RunSpeed">>
+        , obj_member<"WalkSpeed", &character_controller::m_WalkSpeed, member_help<"m/s at full stick (when its clips do not say)">>
+        , obj_member<"RunSpeed", &character_controller::m_RunSpeed, member_help<"m/s with Run held (when its clips do not say)">>
         , obj_member<"MaxAcceleration", &character_controller::m_MaxAcceleration, member_help<"m/s^2 toward the wanted velocity (relative to the ground under it)">>
         , obj_member<"BrakingDeceleration", &character_controller::m_BrakingDeceleration, member_help<"m/s^2 to a stop when there is no input">>
         , obj_member<"AirControl", &character_controller::m_AirControl, member_help<"The share of MaxAcceleration it has in the air">>
@@ -394,7 +397,7 @@ namespace xlioncore::physics
 
         // walking: the wanted velocity relative to the ground, reached at a capped acceleration, the feet's push capped
         C.m_WantedVelocity = xmath::fvec3(Move.m_X, 0, Move.m_Z);
-        if (const float Cs = C.m_CrouchSpeed * C.m_WalkSpeed, Wl = C.m_WantedVelocity.Length(); C.m_bCrouched && Wl > Cs) C.m_WantedVelocity = C.m_WantedVelocity * (Cs / Wl);     // (crouched: slower)
+        if (const float Cs = C.m_CrouchSpeed * (C.m_WalkNow > 0 ? C.m_WalkNow : C.m_WalkSpeed), Wl = C.m_WantedVelocity.Length(); C.m_bCrouched && Wl > Cs) C.m_WantedVelocity = C.m_WantedVelocity * (Cs / Wl);     // (crouched: slower)
         if (C.m_bGrounded) C.m_TakeoffVelocity = xmath::fvec3(C.m_GroundVelocity.m_X, 0, C.m_GroundVelocity.m_Z);
         const xmath::fvec3 Base = C.m_bGrounded ? C.m_GroundVelocity : C.m_TakeoffVelocity;     // (in the air: relative to what it left)
         const xmath::fvec3 Rel(V.x - Base.m_X, 0, V.z - Base.m_Z);

@@ -25,6 +25,8 @@ namespace xlioncore
         xmath::fvec3    m_Face          {0, 0, 0};      // a world direction to face (zero: face where it goes)
         xmath::fvec3    m_FeetVelocity  {0, 0, 0};      // (written by the animation: how fast its feet carry it this update, world)
         std::string     m_Action;                       // an action to play once by its clip's name (a kick, a dive); the game clears it to ask again
+        float           m_ClipWalk = 0, m_ClipRun = 0;  // (written by the animation: the speeds its own walk and run clips go at, world units/s; 0: it has none. The character
+                                                        // controller walks and runs at them, SpeedsFromClips; not saved)
         float           m_ActionSpeed = 1;              // (written by the animation: an action's MOMENTUM on the travel - the character controller's Move x this;
                                                         // a strike from a run slows it, a shove carries it; not saved)
         xmath::fvec3    m_Drive         {0, 0, 0};      // (written by the animation while its CLIP LEADS the travel, Animation.ClipLead: the velocity the character
@@ -184,6 +186,8 @@ namespace xlioncore
         , obj_member<"Face", &locomotion::m_Face, member_help<"A world direction to face while it goes (zero: it faces where it goes)">>
         , obj_member<"Action", &locomotion::m_Action, member_help<"An action to play once, by its clip's name (Kick, DiveLeft...): the animation plays it through, then walks again. Clear it before asking the same action again. Pair:Name plays a scene for two, the clips Name_A and Name_B, with the nearest free character">>
         , obj_member<"Layer", &locomotion::m_Layer, member_help<"An upper-body action, by its clip's name, played over whatever the legs do (a shove while running, a strike while strafing): \"Name\" or \"Name,Bone\" - the bone it starts at, a bone's name or a role as <spine> (the default; <upperarm:1>: the second arm). Several at a time, the lowest first: \"Name,Bone,loop | Name2,Bone2\" (loop: until it is taken out, add: added to the pose below). Clear it before asking the same one again">>
+        , obj_member<"ClipWalk", &locomotion::m_ClipWalk, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the speed its walk clip goes at">>
+        , obj_member<"ClipRun", &locomotion::m_ClipRun, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the speed its run clip goes at">>
         , obj_member<"FeetVelocity", &locomotion::m_FeetVelocity, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: how fast its feet carry it this update (world). A game moving a physics body holds the body to it">>
         , obj_member<"Inputs", +[](locomotion& O, bool bRead, std::string& V)
             {

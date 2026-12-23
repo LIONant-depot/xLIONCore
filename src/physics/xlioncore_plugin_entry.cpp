@@ -603,6 +603,10 @@ namespace xlioncore::physics
     void  RagdollPoseGoalOff( ragdoll& R ) noexcept { R.m_pPose.reset(); R.m_pClip.reset(); R.m_ClipRef = nullptr; R.m_PoseDir.clear(); R.m_PoseFloorSet = false; }
     float RagdollPoseGoalError( const ragdoll& R ) noexcept { return R.m_pPose ? R.m_pPose->SpecifiedError(R.m_Runtime.m_Cur) : -1.0f; }
 
+    void NameRagdollBodies( ragdoll& R, std::uint64_t Entity ) noexcept
+    {
+        for (auto B : R.m_Runtime.m_Box.m_Bodies) if (b3Body_IsValid(B)) b3Body_SetUserData(B, reinterpret_cast<void*>(static_cast<std::uintptr_t>(Entity)));
+    }
     void MakeRagdollHitShapes( ragdoll& R, std::uint64_t Entity ) noexcept
     {
         for (auto B : R.m_Runtime.m_Box.m_Bodies)

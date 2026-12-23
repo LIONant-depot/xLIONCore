@@ -131,6 +131,8 @@ namespace xlioncore::physics
     // The ragdoll's balance gave the fall up (xanimation::balancer::GaveUp: her centre dropped too far) - the caller's fall reflexes take over
     XLIONCORE_API bool RagdollBalanceGaveUp( const ragdoll& Ragdoll ) noexcept;
     XLIONCORE_API void MakeRagdollHitShapes( ragdoll& Ragdoll, std::uint64_t Entity ) noexcept;
+    // The live bodies name Entity too (their hits in TakeImpacts say whose they are; unnamed they read as 0, a thing nobody owns)
+    XLIONCORE_API void NameRagdollBodies( ragdoll& Ragdoll, std::uint64_t Entity ) noexcept;
     XLIONCORE_API void MoveRagdollHitShapes( ragdoll& Ragdoll, std::span<const xanimation::rigid> BoneCur, float Dt, bool bPushBodies = true ) noexcept;     // (bPushBodies false: they pass through other ragdolls' parts - a kinematic limb pushes with no limit, and a strike's push is given by who strikes)
 
     XLIONCORE_API void PoseRagdoll( const ragdoll& Ragdoll, const xanimation::skeleton_view& Skel, float Alpha, std::span<const xanimation::rigid> Animated, std::span<xanimation::rigid> Out ) noexcept;

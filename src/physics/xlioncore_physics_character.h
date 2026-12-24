@@ -217,7 +217,7 @@ namespace xlioncore::physics
             }
             if (bGuide) C.m_GuideGravity = b3Body_GetGravityScale(Body);
             b3Body_SetGravityScale(Body, bGuide ? 0.0f : C.m_GuideGravity);
-            if (!bGuide) b3Body_SetLinearVelocity(Body, b3Vec3{ C.m_GuideOut.m_X, 0, C.m_GuideOut.m_Z });      // (it leaves at the path's speed, without the correction)
+            if (!bGuide) b3Body_SetLinearVelocity(Body, b3Vec3{ C.m_GuideOut.m_X, C.m_GuideOut.m_Y < -1 ? C.m_GuideOut.m_Y : 0.0f, C.m_GuideOut.m_Z });      // (it leaves at the path's speed, without the correction; one that comes down faster than a step falls on)
             C.m_bGuided = bGuide; C.m_GuideSerial = Serial - 1;
         }
         if (!bGuide) return;

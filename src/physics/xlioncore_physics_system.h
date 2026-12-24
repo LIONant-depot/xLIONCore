@@ -367,6 +367,13 @@ namespace xlioncore::physics
                     if (pLoco) pLoco->m_Move = Move;
                 }
                 else if (pLoco) Move = xmath::fvec3(pLoco->m_Move.m_X, 0, pLoco->m_Move.m_Z);
+                C.m_CrouchNow = C.m_bClipSpeeds && pLoco ? pLoco->m_ClipLow : 0.0f;
+                if (pLoco && !pLoco->m_Course.empty()) C.m_bCrouch = (pLoco->m_CourseButtons & game::input::CROUCH) != 0;
+                if (pLoco)
+                {   // (crouched: no faster than that, said to the animation too - it would look for a run's clips)
+                    pLoco->m_bLow = C.m_bCrouched || C.m_bCrouch;
+                    if (const float L = Move.Length(), Cs = C.crouch_speed(); pLoco->m_bLow && L > Cs) { Move = Move * (Cs / L); pLoco->m_Move = Move; }
+                }
                 if (const bool bCourse = pLoco && !pLoco->m_Course.empty(); pLoco && !pLoco->m_PlayerActions.empty() && (C.m_bPlayer || bCourse))
                 {
                     const auto Buttons = bCourse ? pLoco->m_CourseButtons : In.m_Buttons; const bool bStands = Move.Length() < 0.3f;
@@ -391,9 +398,10 @@ namespace xlioncore::physics
                 if (pLoco && pLoco->m_ActionSpeed != 1) Move = Move * std::max(0.0f, pLoco->m_ActionSpeed);     // (an action's momentum: the animation's)
                 // THE CLIP LEADS (Animation.ClipLead): a start or a stop clip carries the body at the clip's own speed, so its lean comes with the
                 // speed change and not after it. On the ground only; the velocity is already a person's, so it is held to it hard
-                if (pLoco) pLoco->m_bAir = !C.m_bGrounded && !C.m_bSliding && !pLoco->m_bGuide;
+                C.m_JumpNow = C.m_bClipSpeeds && pLoco ? pLoco->m_ClipJump : 0.0f;
                 if (pLoco && (pLoco->m_bGuide || C.m_bGuided))
                 {
+                    pLoco->m_bAir = !C.m_bGrounded && !C.m_bSliding && !pLoco->m_bGuide;
                     StepGuided(C, Body.m_BodyId, pLoco->m_bGuide, pLoco->m_GuideSerial, pLoco->m_GuideAt, pLoco->m_GuideVel);
                     if (pLoco->m_bGuide) { pLoco->m_DriveT = 0; C.m_bJumpRequest = false; return; }
                 }
@@ -407,6 +415,7 @@ namespace xlioncore::physics
                     C.m_DriveGain = G; C.m_MaxAcceleration = Ma; C.m_MaxPushForce = Mp; C.m_ShoeGrip = Sg;
                 }
                 else StepCharacter(C, Body.m_BodyId, Move, bJump, Dt);
+                if (pLoco) pLoco->m_bAir = (!C.m_bGrounded || C.m_bFlying) && !C.m_bSliding;      // (after the step: the one it jumps in is already in the air)
                 if (C.m_bJumpRequest && C.m_JumpTimer > 0) C.m_bJumpRequest = false;     // (it jumped)
             });
         }

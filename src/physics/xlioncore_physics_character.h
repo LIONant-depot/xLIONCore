@@ -50,8 +50,11 @@ namespace xlioncore::physics
         float   m_MaxSupport        = 3.0f;     // x m g
         float   m_SlopeLimit        = 45.0f;    // deg
         float   m_JumpSpeed         = 4.0f;     // m/s
+        float   m_JumpNow           = 0;        // (this step's: the clips' own when it has take-offs, SpeedsFromClips; 0: JumpSpeed)
         float   m_CrouchHeight      = 1.0f;     // m: the capsule's full height crouched (its bottom stays; Unreal's default 2 x 40 cm half height = 0.8 + radius)
         float   m_CrouchSpeed       = 0.5f;
+        float   m_CrouchNow         = 0;        // (this step's, m/s: its crouched clips' own when it has them, SpeedsFromClips; 0: CrouchSpeed)
+        float   crouch_speed(void) const noexcept { return m_CrouchNow > 0 ? m_CrouchNow : m_CrouchSpeed * (m_WalkNow > 0 ? m_WalkNow : m_WalkSpeed); }
         float   m_HitStagger        = 0.3f;     // s the feet do not drive after an Impulse (they re-plant: it staggers instead of stopping dead)     // x the walk speed while crouched (Unreal MaxWalkSpeedCrouched 50 %)
         float   m_AirDrag           = 0.7f;     // m2: drag coefficient x frontal area (a standing person ~0.7; 0 = none)
         float   m_ShoeGrip          = 1.7f;     // the feet's grip = the ground's friction x this (capped by MaxPushForce): 0.6 (a default floor) ~ 1 g, ice 0.05 ~ 0.09 g
@@ -70,6 +73,7 @@ namespace xlioncore::physics
         float                   m_SupportForce    = 0;          // N
         float                   m_JumpTimer       = 0;
         bool                    m_bJumpHeld       = false;
+        bool                    m_bFlying         = false;      // (left the ground: from the jump itself, or nothing within the probe's reach, until its feet are down)
         bool                    m_bJumpRequest    = false;
         bool                    m_bSliding        = false;
         xmath::fvec3            m_Impulse         {0, 0, 0};    // N s, world: a hit to take this step (a script's or the ragdoll's; cleared once applied) - not saved
@@ -124,7 +128,7 @@ namespace xlioncore::physics
         , obj_member<"HitStagger", &character_controller::m_HitStagger, member_help<"s the feet stop driving after an Impulse (they re-plant): it staggers instead of braking the hit away at once">>
         , obj_member<"Crouch", &character_controller::m_bCrouch, member_flags<flags::DONT_SAVE>, member_help<"Crouch (a script's request; the player's is C or Ctrl). Off: it stands when there is room">>
         , obj_member<"Crouched", &character_controller::m_bCrouched, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"The capsule is crouched now (it may stay crouched under a low ceiling after Crouch is let go)">>
-        , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground">>
+        , obj_member<"JumpSpeed", &character_controller::m_JumpSpeed, member_help<"m/s up when it jumps from the ground. With SpeedsFromClips and take-off clips in its package it jumps as high as they do">>
         , obj_member<"ShoeGrip", &character_controller::m_ShoeGrip, member_help<"The feet's grip: the most they push sideways is the ground's friction x ShoeGrip x the weight on them (and never more than MaxPushForce). A default floor (friction 0.6) gives about 1 g; ice (0.05) about 0.09 g - it skates and stops late">>
         , obj_member<"Wind", &character_controller::m_Wind, member_help<"m/s: the air's velocity where it stands - AirDrag pushes it with the wind (a gust on a beam)">>
         , obj_member<"AirDrag", &character_controller::m_AirDrag, member_help<"Air resistance: drag coefficient x frontal area in m2 (a standing person ~0.7, a skydiver spread ~1.0, 0 = none); force = 0.5 x 1.225 x AirDrag x speed squared, so a 70 kg body falls no faster than ~40 m/s">>
@@ -292,7 +296,7 @@ namespace xlioncore::physics
         // probe stepped the player onto a 200 kg crate's top edge while pushing it, and that ground's reaction pushed the crate along, job 661
         const float Rp = 0.98f * Radius, Start = Rp > 0 ? std::min(Mid, Bottom - C.m_RideGap + C.m_MaxStepHeight + Rp) : Mid;
         const b3Pos P{ O.x, O.y + Start, O.z };
-        const b3Vec3 V = b3Body_GetLinearVelocity(Body);
+        b3Vec3 V = b3Body_GetLinearVelocity(Body);
         const float Ride = Start - Bottom + C.m_RideGap;              // from the ray's start down to where the ground should be
         details::ground_hit H; H.m_Self = Body;
         {
@@ -332,7 +336,12 @@ namespace xlioncore::physics
         // (from the probe's start down to the ground: the sphere's touch point's height - its centre stops short of an edge it touches off to
         // the side, by up to its radius)
         const float Dist = bHit ? (Rp > 0 ? float(P.y - H.m_Point.y) : H.m_Fraction * Reach) : Reach;
-        C.m_bGrounded = bHit && H.m_Normal.y >= CosLimit && C.m_JumpTimer <= 0;
+        // LANDING ON CLIPS (JumpNow > 0: the set has take-offs and landings of its own): the clip's legs take the fall, so the body flies until its feet are down and
+        // stops there. Without such clips the ground spring takes it, from the probe's reach on: with both, it was down 19 cm early and sank 10 cm into the floor
+        const float Gap = Dist - Ride; bool bTouch = false;
+        if (!bHit || (C.m_JumpTimer > 0 && V.y > 0)) C.m_bFlying = true;
+        else if (C.m_bFlying && (C.m_JumpNow <= 0 || Gap <= std::max(0.0f, -V.y) * Dt + 0.005f)) { C.m_bFlying = false; bTouch = C.m_JumpNow > 0 && H.m_Normal.y >= CosLimit && V.y < 0; }
+        C.m_bGrounded = bHit && H.m_Normal.y >= CosLimit && C.m_JumpTimer <= 0 && !C.m_bFlying;
         C.m_bSliding = bHit && H.m_Normal.y < CosLimit && Dist < Ride + 0.05f;      // (touching ground too steep to stand on)
         C.m_GroundDistance = Dist - Start;                               // (the ORIGIN's height over the ground: 0 when the origin is the feet and it stands)
         C.m_GroundNormal = bHit ? xmath::fvec3(H.m_Normal.x, H.m_Normal.y, H.m_Normal.z) : xmath::fvec3(0, 1, 0);
@@ -348,6 +357,11 @@ namespace xlioncore::physics
                 b3Vec3 Tw = b3RotateVector(b3Body_GetRotation(Ground), Ts); const float Tn = Tw.x * H.m_Normal.x + Tw.y * H.m_Normal.y + Tw.z * H.m_Normal.z;
                 Vg.x += Tw.x - Tn * H.m_Normal.x; Vg.y += Tw.y - Tn * H.m_Normal.y; Vg.z += Tw.z - Tn * H.m_Normal.z;
             }
+        }
+        if (bTouch)
+        {
+            if (bGroundDynamic) { const float Mg = b3Body_GetMass(Ground); b3Body_ApplyLinearImpulse(Ground, b3Vec3{ 0, m * Mg / std::max(1e-3f, m + Mg) * std::min(0.0f, V.y - Vg.y), 0 }, H.m_Point, true); }      // (it lands on it: what it came down with)
+            b3Body_SetTransform(Body, b3Pos{ O.x, O.y - std::max(Gap, -0.05f), O.z }, b3Body_GetRotation(Body)); V.y = Vg.y; b3Body_SetLinearVelocity(Body, V);
         }
         C.m_GroundVelocity = C.m_bGrounded ? xmath::fvec3(Vg.x, Vg.y, Vg.z) : xmath::fvec3(0, 0, 0);
         // static friction with the base: on the same ground as last step, its change of velocity is an acceleration the planted feet follow
@@ -383,21 +397,22 @@ namespace xlioncore::physics
             // (no overshoot: rising, it may move up no faster than it could coast up to the ride height against gravity - a 30 cm step
             // overshot by 17 cm, job 632; standing or sinking this never binds)
             const float Vup = std::sqrt(2.0f * g * std::max(0.0f, Ride - Dist)), Sv = m * g + m * (Vup - (V.y - Vg.y)) / Dt;
-            const float S = std::clamp(std::min(m * g + k * (Ride - Dist) - c * (V.y - Vg.y), Sv), 0.0f, Smax);
+            const float S = bTouch ? m * g : std::clamp(std::min(m * g + k * (Ride - Dist) - c * (V.y - Vg.y), Sv), 0.0f, Smax);
             Force.y += S; C.m_SupportForce = S;
             if (bJump && !C.m_bJumpHeld)
             {
-                b3Body_ApplyLinearImpulseToCenter(Body, b3Vec3{ 0, m * C.m_JumpSpeed, 0 }, true);
+                const float Jump = C.m_JumpNow > 0 ? C.m_JumpNow : C.m_JumpSpeed;
+                b3Body_ApplyLinearImpulseToCenter(Body, b3Vec3{ 0, m * Jump, 0 }, true);
                 if (bGroundDynamic)     // (the legs kick the ground down as hard as they throw the body up: a jump off a raft pushes the raft down)
-                { b3Body_ApplyLinearImpulse(Ground, b3Vec3{ 0, -m * C.m_JumpSpeed, 0 }, H.m_Point, true); JumpReaction = -m * C.m_JumpSpeed / Dt; }
-                C.m_JumpTimer = 0.2f;                                // (off the spring while it leaves the ground)
+                { b3Body_ApplyLinearImpulse(Ground, b3Vec3{ 0, -m * Jump, 0 }, H.m_Point, true); JumpReaction = -m * Jump / Dt; }
+                C.m_JumpTimer = 0.2f; C.m_bFlying = true;            // (off the spring while it leaves the ground)
             }
         }
         C.m_bJumpHeld = bJump;
 
         // walking: the wanted velocity relative to the ground, reached at a capped acceleration, the feet's push capped
         C.m_WantedVelocity = xmath::fvec3(Move.m_X, 0, Move.m_Z);
-        if (const float Cs = C.m_CrouchSpeed * (C.m_WalkNow > 0 ? C.m_WalkNow : C.m_WalkSpeed), Wl = C.m_WantedVelocity.Length(); C.m_bCrouched && Wl > Cs) C.m_WantedVelocity = C.m_WantedVelocity * (Cs / Wl);     // (crouched: slower)
+        if (const float Cs = C.crouch_speed(), Wl = C.m_WantedVelocity.Length(); C.m_bCrouched && Wl > Cs) C.m_WantedVelocity = C.m_WantedVelocity * (Cs / Wl);     // (crouched: slower)
         if (C.m_bGrounded) C.m_TakeoffVelocity = xmath::fvec3(C.m_GroundVelocity.m_X, 0, C.m_GroundVelocity.m_Z);
         const xmath::fvec3 Base = C.m_bGrounded ? C.m_GroundVelocity : C.m_TakeoffVelocity;     // (in the air: relative to what it left)
         const xmath::fvec3 Rel(V.x - Base.m_X, 0, V.z - Base.m_Z);

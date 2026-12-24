@@ -27,6 +27,9 @@ namespace xlioncore
         std::string     m_Action;                       // an action to play once by its clip's name (a kick, a dive); the game clears it to ask again
         float           m_ClipWalk = 0, m_ClipRun = 0;  // (written by the animation: the speeds its own walk and run clips go at, world units/s; 0: it has none. The character
                                                         // controller walks and runs at them, SpeedsFromClips; not saved)
+        float           m_ClipJump = 0;                 // (and how fast up its take-off clips are thrown: it jumps as high as they do; not saved)
+        float           m_ClipLow = 0;                  // (and how fast its crouched clips go; 0: it has none; not saved)
+        bool            m_bLow = false;                 // (written by the character controller: it is crouched, or going down; not saved)
         float           m_ActionSpeed = 1;              // (written by the animation: an action's MOMENTUM on the travel - the character controller's Move x this;
                                                         // a strike from a run slows it, a shove carries it; not saved)
         xmath::fvec3    m_Drive         {0, 0, 0};      // (written by the animation while its CLIP LEADS the travel, Animation.ClipLead: the velocity the character
@@ -62,7 +65,7 @@ namespace xlioncore
         float           m_DrivePush = 1;                // (x the character's own acceleration, push and grip while the Drive holds: a kick's lunge is not the stick's 8 m/s^2; not saved)
         static std::uint32_t ButtonOf(std::string_view N) noexcept
         {
-            using I = game::input; constexpr std::pair<std::string_view, std::uint32_t> T[] = { { "Jump", I::JUMP }, { "Action", I::ACTION }, { "Strike", I::STRIKE }, { "Roll", I::ROLL }, { "Lock", I::LOCK }, { "Team", I::TEAM } };
+            using I = game::input; constexpr std::pair<std::string_view, std::uint32_t> T[] = { { "Jump", I::JUMP }, { "Action", I::ACTION }, { "Strike", I::STRIKE }, { "Roll", I::ROLL }, { "Lock", I::LOCK }, { "Team", I::TEAM }, { "Crouch", I::CROUCH } };
             for (auto& [n, b] : T) if (n == N) return b;
             return 0;
         }

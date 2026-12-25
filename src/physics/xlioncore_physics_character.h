@@ -44,6 +44,7 @@ namespace xlioncore::physics
         float   m_WalkNow = 0;                  // (runtime: the walk's speed it uses; 0: WalkSpeed)
         bool    m_bGuided = false; std::uint32_t m_GuideSerial = 0; std::uint64_t m_GuideMask = ~0ull; float m_GuideGravity = 1; xmath::fvec3 m_GuideFrom{ 0, 0, 0 }, m_GuideOut{ 0, 0, 0 };     // (StepGuided's; not saved)
         float   m_MaxStepHeight     = 0.40f;    // m: the tallest ground it steps onto (Unreal's MaxStepHeight 45 cm); taller is a wall
+        float   m_MinStepMass       = 0.25f;    // x its own mass: a loose thing lighter than this is not stepped up onto, it is pushed aside (0: every one is a step)
         float   m_ProbeLength       = 0.35f;    // m below the ride height the ray still finds ground (down a step, a slope)
         float   m_SupportHertz      = 5.0f;     // the ground spring
         float   m_SupportDamping    = 1.0f;
@@ -122,6 +123,7 @@ namespace xlioncore::physics
         , obj_member<"SlopeLimit", &character_controller::m_SlopeLimit, member_help<"Degrees: steeper ground is not ground (no support, no walking: it slides)">>
         , obj_member<"DriveGain", &character_controller::m_DriveGain, member_help<"1/s: the push per m/s short of the wanted speed (a soft drive). Up a slope the drive balances the slope's pull short of the wanted speed: it slows (10 deg ~ -0.3 m/s, 40 deg ~ -0.8 m/s at 6), and speeds up going down. Higher = stiffer">>
         , obj_member<"MaxStepHeight", &character_controller::m_MaxStepHeight, member_help<"m: the tallest step it walks up onto (Unreal 45 cm). Anything taller - a crate, a ledge - is a wall it pushes or stops at">>
+        , obj_member<"MinStepMass", &character_controller::m_MinStepMass, member_help<"x its own mass: a loose thing lighter than this (a bucket, a ball, a box of paper) is pushed aside, not stepped up onto. 0: it steps onto everything">>
         , obj_member<"CrouchHeight", &character_controller::m_CrouchHeight, member_help<"m: the capsule's full height while crouched (its bottom stays where it is). It stands back up only when there is room overhead">>
         , obj_member<"CrouchSpeed", &character_controller::m_CrouchSpeed, member_help<"x WalkSpeed while crouched (Unreal: 50 %)">>
         , obj_member<"Impulse", &character_controller::m_Impulse, member_flags<flags::DONT_SAVE>, member_help<"N s, world: a hit for the capsule to take (e.g. a share of what the ragdoll took from a projectile). Applied once at the next physics step, then cleared; the feet then stop driving for HitStagger seconds">>
@@ -169,8 +171,16 @@ namespace xlioncore::physics
         struct ground_hit
         {
             b3ShapeId m_Shape = b3_nullShapeId; b3Pos m_Point{}; b3Vec3 m_Normal{}; float m_Fraction = 1; b3BodyId m_Self = b3_nullBodyId;
+            float m_MinMass = 0; double m_FeetY = 0;                // (a loose body lighter than this is ground only up to the feet's height)
             b3BodyId m_Skip[32]; int m_nSkip = 0; bool m_bSphere = false;          // (the bodies a filter joint keeps off it: its own ragdoll - RagdollIgnoreEntity)
         };
+        // (nothing holds it: a raft on a spring, a seesaw, a lift on its rail are made to carry somebody, whatever they weigh)
+        inline bool Loose(b3BodyId B) noexcept
+        {
+            b3JointId Js[16]; const int n = b3Body_GetJoints(B, Js, 16);
+            for (int i = 0; i < n; ++i) if (b3Joint_GetType(Js[i]) != b3_filterJoint) return false;
+            return true;
+        }
         inline float CharacterRay(b3ShapeId Shape, b3Pos Point, b3Vec3 Normal, float Fraction, uint64_t, int, int, void* pContext)
         {
             auto& H = *static_cast<ground_hit*>(pContext);
@@ -178,6 +188,7 @@ namespace xlioncore::physics
             if (B3_ID_EQUALS(B, H.m_Self) || b3Shape_IsSensor(Shape)) return -1;     // (itself; a sensor: go on)
             if (H.m_bSphere && Fraction <= 0) return -1;            // (a wall the probe sphere already touches is not ground)
             for (int i = 0; i < H.m_nSkip; ++i) if (B3_ID_EQUALS(B, H.m_Skip[i])) return -1;      // (its own ragdoll's legs are not ground)
+            if (H.m_MinMass > 0 && double(Point.y) > H.m_FeetY + 0.05 && b3Body_GetType(B) == b3_dynamicBody && b3Body_GetMass(B) < H.m_MinMass && Loose(B)) return -1;      // (too light to step onto: it goes aside)
             H.m_Shape = Shape; H.m_Point = Point; H.m_Normal = Normal; H.m_Fraction = Fraction;
             return Fraction;
         }
@@ -299,6 +310,9 @@ namespace xlioncore::physics
         b3Vec3 V = b3Body_GetLinearVelocity(Body);
         const float Ride = Start - Bottom + C.m_RideGap;              // from the ray's start down to where the ground should be
         details::ground_hit H; H.m_Self = Body;
+        // A LIGHT LOOSE THING IS NO STEP: stepping up onto a bucket of 3 kg pressed it down with 3 x the character's weight, it spun away under the feet at 7 m/s and
+        // the ground spring followed it, 0.7 m up. What is lighter than MinStepMass is found as ground only where the feet already are (landed on it); from the side the capsule pushes it
+        H.m_MinMass = C.m_MinStepMass * m; H.m_FeetY = double(O.y) + Bottom - C.m_RideGap;
         {
             b3JointId Js[64]; const int nJ = b3Body_GetJoints(Body, Js, 64);
             for (int j = 0; j < nJ && H.m_nSkip < 32; ++j)

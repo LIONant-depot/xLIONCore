@@ -10,6 +10,7 @@
 #include "dependencies/xmath/source/xmath.h"
 #include "../game/xlioncore_game.h"
 #include "plugins/xscript_module.plugin/source/Runtime/xscript_registration.h"
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <charconv>
@@ -55,8 +56,10 @@ namespace xlioncore
         // (the second name: when it stands still). Lock is always the lock-on. Read by the character controller while the player drives it
         std::string     m_PlayerActions;
         std::uint32_t   m_CourseButtons = 0;            // (the buttons a Course holds: "&Strike"; not saved)
+        std::string     m_CourseFeel;                   // (the mood a Course asks: "~Happy 0.8", for the character's Expression; taken by the animation, not saved)
         std::uint32_t   m_HeldButtons = 0;              // (last step's; not saved)
         std::uint64_t   m_LockOn = 0;                   // (the entity it is locked on; not saved)
+        int             m_FeelNext = 0;                 // (which mood of its list a button asks next; not saved)
         bool            m_bLocked = false, m_bButtonAct = false;    // (the Face, the Action are the buttons'; not saved)
         // THE LAST STEPS: an action the player holds that needs an exact place (a partner's ledge) walks it there, a step away or two; the stick is not asked to
         xmath::fvec3    m_Steer{ 0, 0, 0 }, m_SteerFace{ 0, 0, 0 };     // (m/s, world; the way to face there; not saved)
@@ -81,12 +84,24 @@ namespace xlioncore
             }
             return {};
         }
+        // "~Happy, Alert 0.5, Relaxed" on a button: each press asks the next mood of the list for its Expression, and after the last the first again
+        void NextFeel(std::string_view List)
+        {
+            const int n = 1 + int(std::count(List.begin(), List.end(), ',')); int i = m_FeelNext++ % n;
+            while (i-- > 0) List.remove_prefix(List.find(',') + 1);
+            List = List.substr(0, List.find(',')); while (!List.empty() && List.front() == ' ') List.remove_prefix(1); while (!List.empty() && List.back() == ' ') List.remove_suffix(1);
+            m_CourseFeel.assign(List);
+        }
         // One step of the buttons: a press asks its Action, letting go clears it (what is already playing plays on; what waits for its place - a ledge, a partner - is let go)
         void ButtonStep(std::uint32_t Buttons, bool bStands)
         {
             const auto Down = Buttons & ~m_HeldButtons; m_HeldButtons = Buttons;
             for (std::uint32_t b = game::input::JUMP; b <= game::input::TEAM; b <<= 1)
-                if (Down & b) if (const auto N = ActionOf(b, bStands); !N.empty()) { m_Action.assign(N); m_bButtonAct = true; return; }
+                if (Down & b) if (const auto N = ActionOf(b, bStands); !N.empty())
+                {
+                    if (N.front() == '~') { NextFeel(N.substr(1)); continue; }
+                    m_Action.assign(N); m_bButtonAct = true; return;
+                }
             if (m_bButtonAct && !(Buttons & (game::input::JUMP | game::input::ACTION | game::input::STRIKE | game::input::ROLL | game::input::TEAM))) { m_Action.clear(); m_bButtonAct = false; }
         }
         float           m_LookLead = 0;                 // look first, then move (R253): on a start from standing toward a side the DRAWN body waits this long (s) while
@@ -95,7 +110,7 @@ namespace xlioncore
         // One fixed step of the Course: its Move given where the character is now (Pos, world). An item "x,z,seconds" asks that Move for that
         // long; "@x,z,speed" walks to the point x,z at that speed (slowing over its last 0.3 m) and ends there - a course that comes back to a
         // place whatever the body's speeding up and slowing down did. "=x,z" asks the Face ("=" clears it), "!Name" asks the Action Name ("!" alone clears it, so the same
-        // action can be asked again), "%Name" the upper-body Layer Name ("%" clears it) and "^" a jump, both on the step they are reached, taking no time: skills shown on the same steps every run.
+        // action can be asked again), "%Name" the upper-body Layer Name ("%" clears it), "~Name strength" the mood of its Expression and "^" a jump, all on the step they are reached, taking no time: skills shown on the same steps every run.
         // false: no Course or it has ended (Move zero)
         bool CourseStep(const xmath::fvec3& Pos, float Dt, xmath::fvec3& Move) noexcept
         {
@@ -107,10 +122,11 @@ namespace xlioncore
                 auto b = m_Course.find(';', a); if (b == std::string::npos) b = m_Course.size();
                 auto Item = std::string_view(m_Course).substr(a, b - a); a = b + 1;
                 while (!Item.empty() && Item.front() == ' ') Item.remove_prefix(1);
-                if (!Item.empty() && (Item.front() == '!' || Item.front() == '^' || Item.front() == '=' || Item.front() == '%' || Item.front() == '&'))
+                if (!Item.empty() && (Item.front() == '!' || Item.front() == '^' || Item.front() == '=' || Item.front() == '%' || Item.front() == '&' || Item.front() == '~'))
                 {
                     if (i++ < m_CourseI) continue;
                     if (Item.front() == '^') m_bCourseJump = true;
+                    else if (Item.front() == '~') { Item.remove_prefix(1); while (!Item.empty() && Item.back() == ' ') Item.remove_suffix(1); m_CourseFeel.assign(Item); }
                     else if (Item.front() == '&') m_CourseButtons = ButtonOf(Item.substr(1, Item.find_first_of("+ ", 1) - 1)) | (Item.find('+') != Item.npos ? game::input::LOCK : 0u);      // ("&Strike", "&Strike+": Lock held too, "&": let go)
                     else if (Item.front() == '=')
                     {   // "=x,z": the Face asked (world); "=" alone clears it
@@ -208,8 +224,8 @@ namespace xlioncore
             }
             , member_help<"The Locomotion States' inputs by name (the names its editor shows): Speed=1.2; Move Intent=1. The game or a visual script writes them every frame (a script's System: Out to the member In(\"Speed\")); the Animation's States read them">>
         , obj_member<"LookLead", &locomotion::m_LookLead, member_help<"Look first, then move: on a start from standing toward a side (more than 30 deg off its facing) the drawn body waits this long, in seconds, while the head turns there; the capsule (the player's control) moves at once and the body catches up within Animation.RootLagCap. 0: off; 0.1-0.15 reads natural (people lead with the head by ~0.1-0.25 s)"> >
-        , obj_member<"Course", &locomotion::m_Course, member_help<"A scripted Move for tests and demos: x,z,seconds; ... (world units per second), and @x,z,speed: walk to the point x,z at that speed; =x,z asks the Face (= alone clears it), !Name asks the Action Name (! alone clears it), ^ jumps. Played on the physics' fixed step from when it is set, so the same Course gives the same inputs every run; a character controller then walks it as if a game had asked. Empty: none">>
-        , obj_member<"PlayerActions", &locomotion::m_PlayerActions, member_help<"What the player's buttons do, by name: Action=Traverse; Strike=Strike; Roll=Landing_Roll_toRun; Team=Pair:PullUp; Jump=Jump_fromRun_toRun|Jump_InPlace_WholeSequence. Each asks that Action when it is pressed; Traverse and Pair wait for their place while it is held (near a Handle, Traverse uses that; Use alone is for handles only); the name after | is used standing still. Keys: Action E, Strike F, Roll Q, Team G, Jump Space, Lock R; pad: X, Y, right shoulder, left shoulder, A, left trigger. Lock keeps the character facing the nearest other one. Empty: the buttons only jump and crouch">>
+        , obj_member<"Course", &locomotion::m_Course, member_help<"A scripted Move for tests and demos: x,z,seconds; ... (world units per second), and @x,z,speed: walk to the point x,z at that speed; =x,z asks the Face (= alone clears it), !Name asks the Action Name (! alone clears it), ^ jumps, ~Name 0.8 sets the mood of its Expression (Happy, Alert, Scared, Angry, Sad, Relaxed) and how much of it. Played on the physics' fixed step from when it is set, so the same Course gives the same inputs every run; a character controller then walks it as if a game had asked. Empty: none">>
+        , obj_member<"PlayerActions", &locomotion::m_PlayerActions, member_help<"What the player's buttons do, by name: Action=Traverse; Strike=Strike; Roll=Landing_Roll_toRun; Team=Pair:PullUp; Jump=Jump_fromRun_toRun|Jump_InPlace_WholeSequence. Each asks that Action when it is pressed; Traverse and Pair wait for their place while it is held (near a Handle, Traverse uses that; Use alone is for handles only); the name after | is used standing still. Team=~Happy, Alert, Scared 0.5, Relaxed: each press asks the next mood of that list (Expression). Keys: Action E, Strike F, Roll Q, Team G, Jump Space, Lock R; pad: X, Y, right shoulder, left shoulder, A, left trigger. Lock keeps the character facing the nearest other one. Empty: the buttons only jump and crouch">>
         , obj_member<"State", &locomotion::m_State, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state its Locomotion States are in now (the game may read it)">>
         , obj_member<"Events", &locomotion::m_Events, member_flags<flags::SHOW_READONLY, flags::DONT_SAVE>, member_help<"Written by the animation: the state events of its last update, a line each (Exit Ground/Move/Walk, Enter Ground/Stop). A state's scripts are Systems that run when theirs fired">>
         )

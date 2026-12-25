@@ -64,6 +64,25 @@ namespace xlioncore::physics
     XLIONCORE_API void HandPull   ( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Target, float Hertz ) noexcept;
     XLIONCORE_API void HandRelease( xecs::game_mgr::instance& GameMgr ) noexcept;
 
+    // A body in somebody's hand. bCarried: it leaves the physics as it is (it pushes nothing, nothing finds it, it does not fall) and who carries it writes its Transform; else it comes back at P and Q, going at V and turning at W.
+    // pInfo (as it is taken): how far its lowest point is under its origin, half the box round it, what it weighs. false: Entity has no body, or one that never moves
+    struct carried_body { float m_Below = 0, m_Kg = 0; xmath::fvec3 m_Half{}; };
+    XLIONCORE_API bool CarryBody( xecs::game_mgr::instance& GameMgr, xecs::component::entity Entity, bool bCarried, const xmath::fvec3& P = {}, const xmath::fquat& Q = xmath::fquat::fromIdentity()
+                                , const xmath::fvec3& V = {}, const xmath::fvec3& W = {}, carried_body* pInfo = nullptr ) noexcept;
+
+    // What a door or a drawer turns or slides on: the PhysicsJoint of this body (REVOLUTE, PRISMATIC), said of the body itself: At is how far it has turned about Axis (rad) or gone along it (m) from where it was made; Low, High its limits
+    struct hinge_now { bool m_bThere = false, m_bSlide = false, m_bLimit = false; float m_At = 0, m_Low = 0, m_High = 0; xmath::fvec3 m_Anchor{}, m_Axis{ 0, 1, 0 }; };
+    XLIONCORE_API hinge_now HingeOf( xecs::game_mgr::instance& GameMgr, xecs::component::entity Entity ) noexcept;
+    // Moves it at Speed (rad/s, m/s) with at most Force (N m, N), as a hand on it does, until this is called again. Force 0: what the PhysicsJoint itself says, again
+    XLIONCORE_API bool DriveHinge( xecs::game_mgr::instance& GameMgr, xecs::component::entity Entity, float Speed, float Force ) noexcept;
+    // Leaves it as people leave a door: within Near (rad, m) of where it was made it is shut, and nothing opens it but DriveHinge; anywhere else it stays, and gives way to Give (N m, N).
+    // One with a motor or a spring of its own is left to that. false: Entity is no door
+    XLIONCORE_API bool RestHinge( xecs::game_mgr::instance& GameMgr, xecs::component::entity Entity, float Near, float Give ) noexcept;
+    struct ragdoll;
+    // While a character uses a thing, its own bodies (Capsule: the entity that has its capsule, or 0; its ragdoll, or null) do not touch it: the hand on a door's handle held the door shut.
+    // One thing for each User; asked every frame costs nothing. Thing 0: they touch again.
+    XLIONCORE_API void IgnoreThing( xecs::game_mgr::instance& GameMgr, std::uint64_t User, std::uint64_t Thing, std::uint64_t Capsule = 0, ragdoll* pRagdoll = nullptr ) noexcept;
+
     // Shape casts and overlaps (plan 13.2; xlioncore_physics_queries.h): the first thing Shape (relative to Origin) hits moving along
     // Translation - sensors and SkipEntity's bodies (0: none, e.g. the caster's own) left out; a shape that starts inside something hits at
     // fraction 0 - and the entities whose bodies overlap Shape at Origin (each once; returns how many, writes up to MaxOut). No game physics:

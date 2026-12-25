@@ -277,6 +277,8 @@ namespace xlioncore::physics
         std::vector<std::unique_ptr<ragdoll>> m_Ragdolls;  // the active ragdolls (freed with the world: their bodies are its)
         struct spawn { b3BodyId m_Id = b3_nullBodyId; xmath::fvec3 m_P; xmath::fquat m_Q; };
         std::unordered_map<std::uint64_t, spawn> m_Spawn;  // World Bounds: where each moving body was when its body was made (a character's respawn)
+        struct ignored { std::uint64_t m_Thing = 0; const void* m_pRagdoll = nullptr; b3BodyId m_First = b3_nullBodyId, m_Its = b3_nullBodyId; std::vector<b3JointId> m_Joints; };
+        std::unordered_map<std::uint64_t, ignored> m_Ignored;      // a character: the thing its bodies do not touch while it uses it (IgnoreThing)
 
         // World Bounds (xlioncore_physics.h), right after each step: a character below the fall limit is put back where it started, still;
         // any other body stops where it is (disabled: out of sight below the level, its fall no longer computed)
@@ -845,7 +847,7 @@ namespace xlioncore::physics
                 // The pose the world is in before this step, for the bodies that are drawn between steps (see render_transform).
                 Foreach(RS, [&](const xecs::component::entity& Entity, const physics_body& Body, xlioncore::render_transform& R) noexcept
                 {
-                    if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId)) return;
+                    if (Entity.isZombie() || B3_IS_NULL(Body.m_BodyId) || !b3Body_IsEnabled(Body.m_BodyId)) return;
                     R.m_PrevPosition = m_Backend.GetPosition(Body.m_BodyId);
                     R.m_PrevRotation = m_Backend.GetRotation(Body.m_BodyId);
                 });
@@ -893,7 +895,7 @@ namespace xlioncore::physics
                           , physics_body& Body
                           , physics_dynamics* pDyn ) noexcept
             {
-                if (B3_IS_NULL(Body.m_BodyId)) return;
+                if (B3_IS_NULL(Body.m_BodyId) || !b3Body_IsEnabled(Body.m_BodyId)) return;       // (off: a thing somebody carries, who says where it is; or one that fell out of the world and stays where it was)
 
                 T.m_Position = m_Backend.GetPosition(Body.m_BodyId);
                 T.m_Rotation = m_Backend.GetRotation(Body.m_BodyId);

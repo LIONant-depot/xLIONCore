@@ -275,6 +275,70 @@ namespace xlioncore::physics
         return true;
     }
 
+    bool CarryBody( xecs::game_mgr::instance& GameMgr, xecs::component::entity Entity, bool bCarried, const xmath::fvec3& P, const xmath::fquat& Q, const xmath::fvec3& V, const xmath::fvec3& W, carried_body* pInfo ) noexcept
+    {
+        auto* pGame = game::From(GameMgr); auto* pSystem = pGame ? pGame->m_pPhysics : nullptr; if (!pSystem || !GameMgr.m_ComponentMgr.isEntityValid(Entity)) return false;
+        auto* pBody = GetComponentPtr<physics_body>(GameMgr, Entity); if (!pBody || B3_IS_NULL(pBody->m_BodyId) || !b3Body_IsValid(pBody->m_BodyId) || b3Body_GetType(pBody->m_BodyId) == b3_staticBody) return false;
+        const auto Id = pBody->m_BodyId;
+        if (bCarried)
+        {
+            if (pInfo) { const auto B = b3Body_ComputeAABB(Id); const auto O = b3Body_GetPosition(Id); pInfo->m_Below = float(O.y) - float(B.lowerBound.y); pInfo->m_Kg = b3Body_GetMass(Id);
+                         pInfo->m_Half = xmath::fvec3(float(B.upperBound.x) - float(B.lowerBound.x), float(B.upperBound.y) - float(B.lowerBound.y), float(B.upperBound.z) - float(B.lowerBound.z)) * 0.5f; }
+            if (b3Body_IsEnabled(Id)) b3Body_Disable(Id);
+            return true;
+        }
+        if (!b3Body_IsEnabled(Id)) b3Body_Enable(Id);
+        pSystem->TeleportBody(*pBody, P, Q); b3Body_SetLinearVelocity(Id, { V.m_X, V.m_Y, V.m_Z }); b3Body_SetAngularVelocity(Id, { W.m_X, W.m_Y, W.m_Z });
+        return true;
+    }
+
+    // (the joint's own numbers are those of the other body seen from this one: the other way round for this one)
+    static b3JointId HingeJoint( xecs::game_mgr::instance& GameMgr, xecs::component::entity Entity, physics_joint*& pJ, b3BodyId& Id ) noexcept
+    {
+        if (!GameMgr.m_ComponentMgr.isEntityValid(Entity)) return b3_nullJointId;
+        pJ = GetComponentPtr<physics_joint>(GameMgr, Entity); const auto* pBody = GetComponentPtr<physics_body>(GameMgr, Entity);
+        if (!pJ || !pBody || pJ->m_bBroken || B3_IS_NULL(pBody->m_BodyId) || !b3Body_IsValid(pBody->m_BodyId) || B3_IS_NULL(pJ->m_JointId) || !b3Joint_IsValid(pJ->m_JointId)) return b3_nullJointId;
+        if (pJ->m_Kind != physics_joint::kind::REVOLUTE && pJ->m_Kind != physics_joint::kind::PRISMATIC) return b3_nullJointId;
+        Id = pBody->m_BodyId; return pJ->m_JointId;
+    }
+
+    hinge_now HingeOf( xecs::game_mgr::instance& GameMgr, xecs::component::entity Entity ) noexcept
+    {
+        hinge_now H; physics_joint* pJ = nullptr; b3BodyId Id = b3_nullBodyId; const auto J = HingeJoint(GameMgr, Entity, pJ, Id); if (B3_IS_NULL(J)) return H;
+        const bool bSlide = pJ->m_Kind == physics_joint::kind::PRISMATIC; const auto F = b3Joint_GetLocalFrameA(J); const auto P = b3Body_GetPosition(Id); const auto Q = b3Body_GetRotation(Id);
+        const auto A = b3RotateVector(Q, F.p), X = b3RotateVector(Q, b3RotateVector(F.q, bSlide ? b3Vec3{ 1, 0, 0 } : b3Vec3{ 0, 0, 1 }));
+        H.m_bThere = true; H.m_bSlide = bSlide; H.m_Anchor = xmath::fvec3(float(P.x) + A.x, float(P.y) + A.y, float(P.z) + A.z); H.m_Axis = xmath::fvec3(X.x, X.y, X.z);
+        H.m_At = -(bSlide ? b3PrismaticJoint_GetTranslation(J) : b3RevoluteJoint_GetAngle(J)); H.m_bLimit = pJ->m_EnableLimit;
+        if (const float k = bSlide ? 1.0f : 0.01745329f; H.m_bLimit) { H.m_Low = -pJ->m_UpperLimit * k; H.m_High = -pJ->m_LowerLimit * k; }      // (what it is made with: shut, the joint's own are closed)
+        return H;
+    }
+
+    // The joint's limits: its own, or shut where it was made
+    static void ShutHinge( b3JointId J, const physics_joint& P, bool bShut ) noexcept
+    {
+        if (P.m_Kind == physics_joint::kind::PRISMATIC) { b3PrismaticJoint_EnableLimit(J, bShut || P.m_EnableLimit); b3PrismaticJoint_SetLimits(J, bShut ? 0 : P.m_LowerLimit, bShut ? 0 : P.m_UpperLimit); }
+        else { constexpr float k = 0.01745329f; b3RevoluteJoint_EnableLimit(J, bShut || P.m_EnableLimit); b3RevoluteJoint_SetLimits(J, bShut ? 0 : P.m_LowerLimit * k, bShut ? 0 : P.m_UpperLimit * k); }
+    }
+
+    bool RestHinge( xecs::game_mgr::instance& GameMgr, xecs::component::entity Entity, float Near, float Give ) noexcept
+    {
+        physics_joint* pJ = nullptr; b3BodyId Id = b3_nullBodyId; const auto J = HingeJoint(GameMgr, Entity, pJ, Id); if (B3_IS_NULL(J)) return false;
+        if (pJ->m_EnableMotor || pJ->m_EnableSpring) return DriveHinge(GameMgr, Entity, 0, 0);
+        const bool bShut = std::fabs(pJ->m_Kind == physics_joint::kind::PRISMATIC ? b3PrismaticJoint_GetTranslation(J) : b3RevoluteJoint_GetAngle(J)) <= Near;
+        (void)DriveHinge(GameMgr, Entity, 0, std::max(1e-3f, Give)); if (bShut) ShutHinge(J, *pJ, true); return true;
+    }
+
+    bool DriveHinge( xecs::game_mgr::instance& GameMgr, xecs::component::entity Entity, float Speed, float Force ) noexcept
+    {
+        physics_joint* pJ = nullptr; b3BodyId Id = b3_nullBodyId; const auto J = HingeJoint(GameMgr, Entity, pJ, Id); if (B3_IS_NULL(J)) return false;
+        ShutHinge(J, *pJ, false); const bool bOwn = Force <= 0; const bool bOn = bOwn ? pJ->m_EnableMotor : true; const bool bSlide = pJ->m_Kind == physics_joint::kind::PRISMATIC;
+        const float v = bOwn ? pJ->m_MotorSpeed * (bSlide ? 1.0f : 0.01745329f) : -Speed, f = bOwn ? pJ->m_MaxMotorTorque : Force;
+        if (bSlide) { b3PrismaticJoint_EnableMotor(J, bOn); b3PrismaticJoint_SetMotorSpeed(J, v); b3PrismaticJoint_SetMaxMotorForce(J, f); }
+        else        { b3RevoluteJoint_EnableMotor(J, bOn);  b3RevoluteJoint_SetMotorSpeed(J, v);  b3RevoluteJoint_SetMaxMotorTorque(J, f); }
+        b3Body_SetAwake(Id, true);
+        return true;
+    }
+
     ragdoll* ActivateRagdoll( xecs::game_mgr::instance& GameMgr, const xanimation::body_graph& Graph
                             , std::span<const xanimation::rigid> RestModel, std::span<const xanimation::rigid> BonePrev, std::span<const xanimation::rigid> BoneCur
                             , float Dt, std::span<const std::pair<int, int>> Filter, const ragdoll_params& Params, std::string* pNote ) noexcept
@@ -429,6 +493,23 @@ namespace xlioncore::physics
             std::printf("%c", 10); std::fflush(stdout);
         }
         return Out;
+    }
+
+    void IgnoreThing( xecs::game_mgr::instance& GameMgr, std::uint64_t User, std::uint64_t Thing, std::uint64_t Capsule, ragdoll* pRagdoll ) noexcept
+    {
+        auto* pGame = game::From(GameMgr); auto* pSystem = pGame ? pGame->m_pPhysics : nullptr; if (!pSystem) return;
+        const auto BodyOf = [&](std::uint64_t E) { const xecs::component::entity X{ E }; const auto* p = E && GameMgr.m_ComponentMgr.isEntityValid(X) ? GetComponentPtr<physics_body>(GameMgr, X) : nullptr; return p && B3_IS_NON_NULL(p->m_BodyId) && b3Body_IsValid(p->m_BodyId) ? p->m_BodyId : b3_nullBodyId; };
+        const auto It = pSystem->m_Ignored.find(User); const auto Its = BodyOf(Thing); const auto First = pRagdoll && !pRagdoll->m_Runtime.m_Box.m_Bodies.empty() ? pRagdoll->m_Runtime.m_Box.m_Bodies[0] : b3_nullBodyId;
+        if (It != pSystem->m_Ignored.end())
+        {
+            const auto& W = It->second; if (Thing && W.m_Thing == Thing && W.m_pRagdoll == pRagdoll && B3_ID_EQUALS(W.m_First, First) && B3_ID_EQUALS(W.m_Its, Its)) return;
+            for (const auto J : W.m_Joints) if (b3Joint_IsValid(J)) b3DestroyJoint(J, false);
+            pSystem->m_Ignored.erase(It);
+        }
+        if (!Thing || B3_IS_NULL(Its)) return;
+        auto& N = pSystem->m_Ignored[User]; N.m_Thing = Thing; N.m_pRagdoll = pRagdoll; N.m_First = First; N.m_Its = Its;
+        const auto Off = [&](b3BodyId B) { if (B3_IS_NULL(B) || !b3Body_IsValid(B) || B3_ID_EQUALS(B, Its)) return; b3FilterJointDef D = b3DefaultFilterJointDef(); D.base.bodyIdA = Its; D.base.bodyIdB = B; N.m_Joints.push_back(b3CreateFilterJoint(b3Body_GetWorld(B), &D)); };
+        Off(BodyOf(Capsule)); if (pRagdoll) for (const auto B : pRagdoll->m_Runtime.m_Box.m_Bodies) Off(B);
     }
 
     void RagdollIgnoreEntity( xecs::game_mgr::instance& GameMgr, ragdoll& R, std::uint64_t Entity ) noexcept

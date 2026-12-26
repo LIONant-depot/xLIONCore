@@ -220,6 +220,73 @@ namespace xlioncore::physics
         return int(Bodies.size());
     }
 
+    // The box round the corners a shape has in its body, lying as the body's most level long side does
+    static void LieOver( seen_shape& S, const xmath::fvec3* pCorner, int n, float r, const xmath::fvec3& P, const xmath::fquat& Q, bool bFlat ) noexcept
+    {
+        const xmath::fvec3 Ax[3]{ Q * xmath::fvec3(1, 0, 0), Q * xmath::fvec3(0, 1, 0), Q * xmath::fvec3(0, 0, 1) }; int Up = 0; for (int i = 1; i < 3; ++i) if (std::fabs(Ax[i].m_Y) > std::fabs(Ax[Up].m_Y)) Up = i;
+        if (bFlat) S.m_Tilt = std::acos(std::min(1.0f, std::fabs(Ax[Up].m_Y)));
+        const auto& L = Ax[Up == 0 ? 2 : 0]; S.m_Yaw = std::atan2(-L.m_Z, L.m_X); const float s = std::sin(S.m_Yaw), c = std::cos(S.m_Yaw); float x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f; S.m_Low = 1e9f; S.m_High = -1e9f;
+        for (int i = 0; i < n; ++i)
+        {
+            const auto W = P + Q * pCorner[i]; const float x = W.m_X * c - W.m_Z * s, z = W.m_X * s + W.m_Z * c;
+            x0 = std::min(x0, x - r); x1 = std::max(x1, x + r); z0 = std::min(z0, z - r); z1 = std::max(z1, z + r); S.m_Low = std::min(S.m_Low, W.m_Y - r); S.m_High = std::max(S.m_High, W.m_Y + r);
+        }
+        const float x = 0.5f * (x0 + x1), z = 0.5f * (z0 + z1); S.m_HalfX = 0.5f * (x1 - x0); S.m_HalfZ = 0.5f * (z1 - z0); S.m_At = xmath::fvec3(x * c + z * s, 0.5f * (S.m_Low + S.m_High), -x * s + z * c);
+    }
+    static void LieOver( seen_shape& S, const b3AABB& B ) noexcept
+    {
+        S.m_bMesh = true; S.m_At = xmath::fvec3(0.5f * (B.lowerBound.x + B.upperBound.x), 0.5f * (B.lowerBound.y + B.upperBound.y), 0.5f * (B.lowerBound.z + B.upperBound.z));
+        S.m_HalfX = 0.5f * (B.upperBound.x - B.lowerBound.x); S.m_HalfZ = 0.5f * (B.upperBound.z - B.lowerBound.z); S.m_Low = B.lowerBound.y; S.m_High = B.upperBound.y;
+    }
+    static void Corners( const xmath::fvec3& Lo, const xmath::fvec3& Hi, xmath::fvec3 (&Out)[8] ) noexcept { for (int i = 0; i < 8; ++i) Out[i] = xmath::fvec3(i & 1 ? Hi.m_X : Lo.m_X, i & 2 ? Hi.m_Y : Lo.m_Y, i & 4 ? Hi.m_Z : Lo.m_Z); }
+
+    int ShapesAround( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Min, const xmath::fvec3& Max, seen_shape* pOut, int MaxOut ) noexcept
+    {
+        auto* pGame   = game::From(GameMgr);
+        auto* pSystem = pGame ? pGame->m_pPhysics : nullptr;
+        if (!pSystem) return 0;
+        struct ctx { seen_shape* m_pOut; int m_Max, m_n = 0; } C{ pOut, pOut ? MaxOut : 0 };
+        (void)b3World_OverlapAABB(pSystem->m_Backend.World(), b3AABB{ { Min.m_X, Min.m_Y, Min.m_Z }, { Max.m_X, Max.m_Y, Max.m_Z } }, QueryFilter(true), [](b3ShapeId Shape, void* p) -> bool
+        {
+            auto& C = *static_cast<ctx*>(p); if (b3Shape_IsSensor(Shape)) return true;
+            const auto Body = b3Shape_GetBody(Shape); seen_shape S; S.m_Entity = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(b3Body_GetUserData(Body))); S.m_bLoose = b3Body_GetType(Body) == b3_dynamicBody;
+            const auto V = [](const b3Vec3& v) noexcept { return xmath::fvec3(v.x, v.y, v.z); }; const auto X = b3Body_GetPosition(Body); const auto R = b3Body_GetRotation(Body); const xmath::fvec3 P(float(X.x), float(X.y), float(X.z)); const xmath::fquat Q(R.v.x, R.v.y, R.v.z, R.s); xmath::fvec3 Pt[8];
+            switch (b3Shape_GetType(Shape))
+            {
+            case b3_sphereShape:  { const auto s = b3Shape_GetSphere(Shape); Pt[0] = V(s.center); LieOver(S, Pt, 1, s.radius, P, Q, false); break; }
+            case b3_capsuleShape: { const auto c = b3Shape_GetCapsule(Shape); Pt[0] = V(c.center1); Pt[1] = V(c.center2); LieOver(S, Pt, 2, c.radius, P, Q, false); break; }
+            case b3_hullShape:    { const auto& B = b3Shape_GetHull(Shape)->aabb; Corners(V(B.lowerBound), V(B.upperBound), Pt); LieOver(S, Pt, 8, 0, P, Q, true); break; }
+            default:              LieOver(S, b3Shape_GetAABB(Shape));
+            }
+            if (C.m_n < C.m_Max) C.m_pOut[C.m_n] = S; ++C.m_n; return true;
+        }, &C);
+        return C.m_n;
+    }
+
+    int ShapesAroundColliders( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Min, const xmath::fvec3& Max, seen_shape* pOut, int MaxOut ) noexcept
+    {
+        auto* pGame = game::From(GameMgr); auto* pSystem = pGame ? pGame->m_pPhysics : nullptr; if (!pSystem) return 0; int n = 0; if (!pOut) MaxOut = 0;
+        xecs::query::instance Query; Query.m_Must.AddFromComponents<transform, physics_body_properties>(); Query.m_NoneOf.AddFromComponents<xecs::component::parent>(); auto Found = pSystem->Search(Query);
+        pSystem->Foreach(Found, [&](const xecs::component::entity& Entity, const transform& T, const physics_dynamics* pDyn, const physics_collider_box* pBoxes, const physics_collider_sphere* pSpheres, const physics_collider_capsule* pCapsules, const physics_collider_cylinder* pCylinders, const physics_collider_mesh* pMeshes) noexcept
+        {
+            if (!pBoxes && !pSpheres && !pCapsules && !pCylinders && !pMeshes) return; xmath::fvec3 Pt[8]; const bool bLoose = system::ResolveBodyType(pDyn, pSystem->hasComponents<xlioncore::static_tag>(Entity)) == b3_dynamicBody; constexpr float Least = 1e-4f;
+            const auto Put = [&](seen_shape& S)
+            {
+                const float r = std::hypot(S.m_HalfX, S.m_HalfZ); if (S.m_High < Min.m_Y || S.m_Low > Max.m_Y || S.m_At.m_X + r < Min.m_X || S.m_At.m_X - r > Max.m_X || S.m_At.m_Z + r < Min.m_Z || S.m_At.m_Z - r > Max.m_Z) return;
+                S.m_Entity = Entity.m_Value; S.m_bLoose = bLoose; if (n < MaxOut) pOut[n] = S; ++n;
+            };
+            // (a shape of half size H at C, turned by Q in its body: the box round it in the body, as the hull's own bounds are)
+            const auto Box = [&](const xmath::fvec3& C, const xmath::fquat& Q, const xmath::fvec3& H) { xmath::fvec3 K[8], Lo(1e9f, 1e9f, 1e9f), Hi(-1e9f, -1e9f, -1e9f); Corners(H * -1.0f, H, K); for (const auto& k : K) { const auto P = C + Q * k; Lo = xmath::fvec3(std::min(Lo.m_X, P.m_X), std::min(Lo.m_Y, P.m_Y), std::min(Lo.m_Z, P.m_Z)); Hi = xmath::fvec3(std::max(Hi.m_X, P.m_X), std::max(Hi.m_Y, P.m_Y), std::max(Hi.m_Z, P.m_Z)); } seen_shape S; Corners(Lo, Hi, Pt); LieOver(S, Pt, 8, 0, T.m_Position, T.m_Rotation, true); Put(S); };
+            if (pBoxes) for (const auto& B : pBoxes->m_Boxes) if (const auto H = (B.m_Size * T.m_Scale * 0.5f).AbsCopy(); !B.m_IsSensor && std::min({ H.m_X, H.m_Y, H.m_Z }) > Least) Box(B.m_Center * T.m_Scale, B.m_Orientation, H);
+            if (pSpheres) for (const auto& B : pSpheres->m_Spheres) if (const float r = collider_scale::Sphere(B, T.m_Scale); !B.m_IsSensor && r > Least) { seen_shape S; Pt[0] = B.m_Center * T.m_Scale; LieOver(S, Pt, 1, r, T.m_Position, T.m_Rotation, false); Put(S); }
+            if (pCapsules) for (const auto& B : pCapsules->m_Capsules) if (const auto Z = collider_scale::Capsule(B, T.m_Scale); !B.m_IsSensor && Z.m_Radius > Least) { seen_shape S; const auto C = B.m_Center * T.m_Scale, h = B.m_Orientation * xmath::fvec3(0, Z.m_HalfSpine, 0); Pt[0] = C - h; Pt[1] = C + h; LieOver(S, Pt, 2, Z.m_Radius, T.m_Position, T.m_Rotation, false); Put(S); }
+            if (pCylinders) for (const auto& B : pCylinders->m_Cylinders) if (const auto Z = collider_scale::Cylinder(B, T.m_Scale); !B.m_IsSensor && Z.m_Radius > Least && Z.m_HalfHeight > Least) Box(B.m_Center * T.m_Scale, B.m_Orientation, xmath::fvec3(Z.m_Radius, Z.m_HalfHeight, Z.m_Radius));
+            if (pMeshes) for (const auto& M : pMeshes->m_Meshes) if (const std::uint64_t Key = M.m_Geom.m_Instance.m_Value; Key && pSystem->m_Backend.HasMesh(Key))      // (made by who asked first what stands there: CastRayColliders)
+            { seen_shape S; const auto& p = T.m_Position; const auto& q = T.m_Rotation; LieOver(S, b3ComputeMeshAABB(pSystem->m_Backend.Mesh(Key, {}, {}), b3Transform{ { p.m_X, p.m_Y, p.m_Z }, { { q.m_X, q.m_Y, q.m_Z }, q.m_W } }, { T.m_Scale.m_X, T.m_Scale.m_Y, T.m_Scale.m_Z })); Put(S); }
+        });
+        return n;
+    }
+
     xmath::fvec3 MoveCapsule( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Base, float Radius, float Height, float Step
                             , const xmath::fvec3& Delta, std::span<const mover_plane> Extra ) noexcept
     {

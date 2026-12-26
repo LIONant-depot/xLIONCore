@@ -94,6 +94,14 @@ namespace xlioncore::physics
     XLIONCORE_API ray_hit CastShapeClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, const xmath::fvec3& Translation, std::uint64_t SkipEntity = 0, bool bNoParts = false ) noexcept;
     XLIONCORE_API int     OverlapShape    ( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const query_shape& Shape, std::uint64_t* pOut = nullptr, int MaxOut = 0, bool bNoParts = false ) noexcept;
 
+    // What stands around, as boxes seen from above, for who walks between them: every solid shape that touches the box from Min to Max, how low it begins and how high it ends. Upright things lie as they are turned; what is tilted
+    // is as wide as its corners are. bLoose: it can be pushed over. Tilt: how far its flattest side is from level (rad): a ramp of a static body is ground. bMesh: a mesh, or heights: only the box round all of it (a room's walls are
+    // not told apart). No sensors, no ragdoll's parts. Returns how many there are (writes up to MaxOut)
+    struct seen_shape { std::uint64_t m_Entity = 0; xmath::fvec3 m_At{ 0, 0, 0 }; float m_HalfX = 0, m_HalfZ = 0, m_Yaw = 0, m_Low = 0, m_High = 0, m_Tilt = 0; bool m_bLoose = false, m_bMesh = false; };
+    XLIONCORE_API int ShapesAround( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Min, const xmath::fvec3& Max, seen_shape* pOut, int MaxOut ) noexcept;
+    // The same in a world that is not running, an editor's: from the collider components the bodies will be made from (as CastRayColliders)
+    XLIONCORE_API int ShapesAroundColliders( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Min, const xmath::fvec3& Max, seen_shape* pOut, int MaxOut ) noexcept;
+
     // The solid hits (contact hit events: shapes with ContactEvents on, faster than 1 m/s) of the steps since the last call, in step order: the
     // two entities, where, the normal (from A to B), the approach speed, and an id unique in this game world (an interaction event id, R3b').
     // Returns how many there were (writes up to MaxOut); the rest are dropped with this call.

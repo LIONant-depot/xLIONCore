@@ -108,6 +108,36 @@ namespace xlioncore::physics
         return Out;
     }
 
+    ray_hit CastRayColliders( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation ) noexcept
+    {
+        ray_hit Out; auto* pGame = game::From(GameMgr); auto* pSystem = pGame ? pGame->m_pPhysics : nullptr; const float Long = Translation.Length(); if (!pSystem || Long < 1e-6f) return Out;
+        xecs::query::instance Query; Query.m_Must.AddFromComponents<transform, physics_body_properties>(); Query.m_NoneOf.AddFromComponents<physics_dynamics, character_controller, xecs::component::parent>(); auto S = pSystem->Search(Query);
+        pSystem->Foreach(S, [&](const xecs::component::entity& Entity, const transform& T, const physics_collider_box* pBoxes, const physics_collider_sphere* pSpheres, const physics_collider_capsule* pCapsules, const physics_collider_cylinder* pCylinders, const physics_collider_mesh* pMeshes) noexcept
+        {
+            if (!pBoxes && !pSpheres && !pCapsules && !pCylinders && !pMeshes) return; const auto Qi = T.m_Rotation.ConjugateCopy(); const auto O = Qi * (Origin - T.m_Position), D = Qi * Translation;
+            const auto Take = [&](const b3CastOutput& R, const xmath::fquat& Q) { if (R.hit && R.fraction < Out.m_Fraction) { Out.m_bHit = true; Out.m_Fraction = R.fraction; Out.m_Point = Origin + Translation * R.fraction; Out.m_Normal = T.m_Rotation * (Q * xmath::fvec3(R.normal.x, R.normal.y, R.normal.z)); Out.m_Entity = Entity.m_Value; } };
+            // (a shape at C, turned by Q, all of it within Far of C: the ray in its own space)
+            const auto Ray = [&](const xmath::fvec3& C, const xmath::fquat& Q, float Far, auto&& Cast)
+            {
+                const float t = std::clamp((C - O).Dot(D) / (Long * Long), 0.0f, 1.0f); if ((O + D * t - C).Length() > Far) return;
+                const auto q = Q.ConjugateCopy(); const auto o = q * (O - C), d = q * D; const b3RayCastInput In{ { o.m_X, o.m_Y, o.m_Z }, { d.m_X, d.m_Y, d.m_Z }, 1.0f }; Take(Cast(In), Q);
+            };
+            constexpr float Least = 1e-4f;      // (as the bodies are made: a shape without extent touches nothing)
+            if (pBoxes) for (const auto& B : pBoxes->m_Boxes) if (const auto H = (B.m_Size * T.m_Scale * 0.5f).AbsCopy(); !B.m_IsSensor && std::min({ H.m_X, H.m_Y, H.m_Z }) > Least) Ray(B.m_Center * T.m_Scale, B.m_Orientation, H.Length(), [&](const b3RayCastInput& In) { const auto Hull = b3MakeBoxHull(H.m_X, H.m_Y, H.m_Z); return b3RayCastHull(&Hull.base, &In); });
+            if (pSpheres) for (const auto& B : pSpheres->m_Spheres) if (const float r = collider_scale::Sphere(B, T.m_Scale); !B.m_IsSensor && r > Least) Ray(B.m_Center * T.m_Scale, xmath::fquat::fromIdentity(), r, [&](const b3RayCastInput& In) { const b3Sphere X{ { 0, 0, 0 }, r }; return b3RayCastSphere(&X, &In); });
+            if (pCapsules) for (const auto& B : pCapsules->m_Capsules) if (const auto Z = collider_scale::Capsule(B, T.m_Scale); !B.m_IsSensor && Z.m_Radius > Least) Ray(B.m_Center * T.m_Scale, B.m_Orientation, Z.m_Radius + Z.m_HalfSpine, [&](const b3RayCastInput& In) { const b3Capsule X{ { 0, -Z.m_HalfSpine, 0 }, { 0, Z.m_HalfSpine, 0 }, Z.m_Radius }; return b3RayCastCapsule(&X, &In); });
+            if (pCylinders) for (const auto& B : pCylinders->m_Cylinders) if (const auto Z = collider_scale::Cylinder(B, T.m_Scale); !B.m_IsSensor && Z.m_Radius > Least && Z.m_HalfHeight > Least) Ray(B.m_Center * T.m_Scale, B.m_Orientation, std::hypot(Z.m_Radius, Z.m_HalfHeight), [&](const b3RayCastInput& In) { b3HullData* p = b3CreateCylinder(2 * Z.m_HalfHeight, Z.m_Radius, -Z.m_HalfHeight, 24); b3CastOutput R{}; if (p) { R = b3RayCastHull(p, &In); b3DestroyHull(p); } return R; });
+            if (pMeshes) for (const auto& M : pMeshes->m_Meshes)
+            {   // (the collision mesh the body will have, made on first use)
+                const std::uint64_t Key = M.m_Geom.m_Instance.m_Value; if (!Key || std::min({ std::fabs(T.m_Scale.m_X), std::fabs(T.m_Scale.m_Y), std::fabs(T.m_Scale.m_Z) }) < Least) continue; const b3MeshData* pMesh = nullptr;
+                if (pSystem->m_Backend.HasMesh(Key)) pMesh = pSystem->m_Backend.Mesh(Key, {}, {});
+                else if (auto* pGeom = static_cast<const xgeom_static::geom*>(xlioncore::resources::GetResource(geom_static_type_guid_v.m_Value, Key))) { std::vector<std::array<float, 3>> Pos; std::vector<std::uint32_t> Tri; xgeom_static::LOD0Triangles(*pGeom, Pos, Tri); pMesh = pSystem->m_Backend.Mesh(Key, Pos, Tri); }
+                if (pMesh) { const b3Mesh X{ pMesh, { T.m_Scale.m_X, T.m_Scale.m_Y, T.m_Scale.m_Z } }; const b3RayCastInput In{ { O.m_X, O.m_Y, O.m_Z }, { D.m_X, D.m_Y, D.m_Z }, 1.0f }; Take(b3RayCastMesh(&X, &In), xmath::fquat::fromIdentity()); }
+            }
+        });
+        return Out;
+    }
+
     void HandRelease( xecs::game_mgr::instance& GameMgr ) noexcept
     {
         auto* pGame = game::From(GameMgr); auto* pS = pGame ? pGame->m_pPhysics : nullptr; if (!pS) return;

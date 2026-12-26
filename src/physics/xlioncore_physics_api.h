@@ -57,6 +57,10 @@ namespace xlioncore::physics
     // asking where the walls and the ground are must not find its own arm, nor have it hide the wall behind
     XLIONCORE_API ray_hit CastRayClosest( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation, bool bNoParts = false ) noexcept;
 
+    // The same in a world that is not running, an editor's: it has no bodies yet, so the ray asks the collider components they will be made from. Only what stands still (no PhysicsDynamics, no CharacterController), no sensors:
+    // it is what one stands on and in front of. In a running world the colliders are gone and nothing is hit: ask CastRayClosest there
+    XLIONCORE_API ray_hit CastRayColliders( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Origin, const xmath::fvec3& Translation ) noexcept;
+
     // The hand (the Play tools, Tomas 2026-11-19): HandGrab takes the DYNAMIC body the ray hits (false: none) at the hit point; HandPull pulls
     // that point toward Target with a spring of Hertz (its force capped at four times the weight of 60 kg or of the body, the larger: it
     // lifts a person, it never flings a crate), HandRelease lets go. One hand per world.

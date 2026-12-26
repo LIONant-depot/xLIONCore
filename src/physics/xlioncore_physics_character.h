@@ -452,6 +452,9 @@ namespace xlioncore::physics
 
         b3Vec3 Force{ 0, 0, 0 };
         C.m_SupportForce = 0;
+        // A LIGHT THING UNDER THE FEET IS PRESSED NO HARDER THAN IT CAN STAND: a stick of 48 g trodden on at its edge took the whole weight of a fox, 60 N, tipped over and shot away at 9 m/s, out of the level. What lies under it carries the character, whose weight the stick
+        // only hands on: more than four times its own weight says nothing more about how it moves. What hangs on a joint (a plank of a bridge) feels it all
+        const bool bLight = bGroundDynamic && H.m_MinMass > 0 && b3Body_GetMass(Ground) < H.m_MinMass && details::Loose(Ground); const auto PressShare = [&](float Has, float Most) { return bLight && Has > Most ? Most / Has : 1.0f; };
         float JumpReaction = 0;     // (N: the jump's kick into a dynamic ground, as a force over this step - for GroundReaction)
         if (C.m_bGrounded)
         {   // the ground spring: m g + k x - c v (relative to the ground), never pulling down, capped
@@ -473,7 +476,7 @@ namespace xlioncore::physics
                 const float Jump = C.m_JumpNow > 0 ? C.m_JumpNow : C.m_JumpSpeed;
                 b3Body_ApplyLinearImpulseToCenter(Body, b3Vec3{ 0, m * Jump, 0 }, true);
                 if (bGroundDynamic)     // (the legs kick the ground down as hard as they throw the body up: a jump off a raft pushes the raft down)
-                { b3Body_ApplyLinearImpulse(Ground, b3Vec3{ 0, -m * Jump, 0 }, H.m_Point, true); JumpReaction = -m * Jump / Dt; }
+                { const float Kick = m * Jump * PressShare(m * Jump, b3Body_GetMass(Ground) * Jump); b3Body_ApplyLinearImpulse(Ground, b3Vec3{ 0, -Kick, 0 }, H.m_Point, true); JumpReaction = -Kick / Dt; }
                 C.m_JumpTimer = 0.2f; C.m_bFlying = true;            // (off the spring while it leaves the ground)
             }
         }
@@ -555,9 +558,10 @@ namespace xlioncore::physics
         }
 
         if (Force.x != 0 || Force.y != 0 || Force.z != 0) b3Body_ApplyForceToCenter(Body, Force, true);
+        const float Press = PressShare(std::sqrt(Force.x * Force.x + Force.y * Force.y + Force.z * Force.z), bGroundDynamic ? 4 * g * b3Body_GetMass(Ground) : 0);
         if (C.m_bGrounded && bGroundDynamic)                         // (two-way: what holds it up and pushes it presses on the ground body)
-            b3Body_ApplyForce(Ground, b3Vec3{ -Force.x, -Force.y, -Force.z }, H.m_Point, true);
-        C.m_GroundReaction = (C.m_bGrounded && bGroundDynamic) ? xmath::fvec3(-Force.x, -Force.y + JumpReaction, -Force.z) : xmath::fvec3(0, JumpReaction, 0);
+            b3Body_ApplyForce(Ground, b3Vec3{ -Force.x * Press, -Force.y * Press, -Force.z * Press }, H.m_Point, true);
+        C.m_GroundReaction = (C.m_bGrounded && bGroundDynamic) ? xmath::fvec3(-Force.x * Press, -Force.y * Press + JumpReaction, -Force.z * Press) : xmath::fvec3(0, JumpReaction, 0);
         {   // XLION_CHAR_TRACE=1: every step on a moving ground (or a jump): the slip against it, its acceleration, the push, the grip, the reaction
             static const bool s_Trace = [] { const char* e = std::getenv("XLION_CHAR_TRACE"); return e && *e == '1'; }();
             if (s_Trace && ((bHit && b3Body_GetType(Ground) != b3_staticBody) || JumpReaction != 0))

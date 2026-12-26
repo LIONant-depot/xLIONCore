@@ -402,7 +402,7 @@ namespace xlioncore::physics
         auto* pSystem = pGame ? pGame->m_pPhysics : nullptr;
         if (!pSystem || !pRagdoll) return;
         auto& V = pSystem->m_Ragdolls;
-        for (auto It = V.begin(); It != V.end(); ++It) if (It->get() == pRagdoll) { ReleaseRagdollPull(**It); xanimation::DeactivateRagdoll((*It)->m_Runtime); V.erase(It); break; }
+        for (auto It = V.begin(); It != V.end(); ++It) if (It->get() == pRagdoll) { ReleaseRagdollPull(**It); LetRagdollGo(**It); xanimation::DeactivateRagdoll((*It)->m_Runtime); V.erase(It); break; }
         pSystem->UpdateSubSteps();
     }
 
@@ -820,7 +820,7 @@ namespace xlioncore::physics
     void DestroyRagdollWorld( ragdoll_world* pWorld ) noexcept
     {
         if (!pWorld) return;
-        for (auto& p : pWorld->m_Ragdolls) { ReleaseRagdollPull(*p); xanimation::DeactivateRagdoll(p->m_Runtime); }
+        for (auto& p : pWorld->m_Ragdolls) { ReleaseRagdollPull(*p); LetRagdollGo(*p); xanimation::DeactivateRagdoll(p->m_Runtime); }
         b3DestroyWorld(pWorld->m_World);
         delete pWorld;
     }
@@ -865,6 +865,17 @@ namespace xlioncore::physics
         if (b3Body_IsValid(R.m_PullAnchor)) b3DestroyBody(R.m_PullAnchor);
         R.m_PullJoint = b3_nullJointId; R.m_PullAnchor = b3_nullBodyId; R.m_PullBody = -1;
     }
+
+    bool HangRagdoll( ragdoll& R, int iBone, const xmath::fvec3& Left, const xanimation::hang_place& Place ) noexcept
+    {
+        const auto& Rest = R.m_Runtime.m_Rest; const auto& G = R.m_Graph; if (iBone < 0 || iBone >= int(Rest.size()) || G.m_Bodies.empty()) return false;
+        // (the body the limb grows from: the hips' own, or the one its first bone goes with)
+        const int k = std::max(0, G.m_BoneBody[std::size_t(iBone)]); const auto F = xanimation::BodyFromBone(Rest[std::size_t(G.m_Bodies[std::size_t(k)].m_Bone)], G.m_Bodies[std::size_t(k)]).Inverse();
+        auto P = Place; P.m_Root = F.m_P + F.m_Q * Rest[std::size_t(iBone)].m_P; P.m_Across = (F.m_Q * Left).NormalizeSafeCopy();
+        const auto& B = R.m_Runtime.m_Box.m_Bodies; if (k >= int(B.size()) || !b3Body_IsValid(B[std::size_t(k)])) return false; xanimation::HangBy(R.m_Hang, b3Body_GetWorld(B[std::size_t(k)]), B, k, P); return true;
+    }
+
+    void LetRagdollGo( ragdoll& R ) noexcept { xanimation::LetGo(R.m_Hang, R.m_Runtime.m_Box.m_Bodies); }
 
     // A mouse joint as Box2D v3 makes it: a static anchor and a motor joint whose spring (solved in the step, soft and stable at any stiffness)
     // pulls the grabbed point to the anchor's frame; no torque. Its force is capped at four times the ragdoll's weight (it lifts it by a hand and holds tight, never throws it).

@@ -9,6 +9,7 @@
 // The world takes max(4, SubSteps of the active ragdolls) sub-steps while any ragdoll is active (16 hold the joints at a fall's impact).
 #include "xlioncore_physics_api.h"
 #include "dependencies/xAnimation/source/physical/xanimation_body_model.h"
+#include "dependencies/xAnimation/source/physical/xanimation_hang.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_clip_tracker.h"
 #include <functional>
 #include <span>
@@ -155,6 +156,11 @@ namespace xlioncore::physics
     XLIONCORE_API bool           RagdollBodyFrame( const ragdoll& Ragdoll, int iBody, xanimation::rigid& Out ) noexcept;
     XLIONCORE_API void           PullRagdollBody( ragdoll& Ragdoll, int iBody, const xmath::fvec3& Local, const xmath::fvec3& Target, float Hertz = 12.0f ) noexcept;
     XLIONCORE_API void           ReleaseRagdollPull( ragdoll& Ragdoll ) noexcept;
+
+    // It hangs from a bar by a limb that is no body of its own (a tail): iBone, the limb's first bone; Left, the body's own side to side at rest (model space). Of Place the grip, the bar, the length and how it gives are
+    // asked; Root and Across are worked out. The first call takes hold, later ones move the grip. False: that bone is on no body. It lets go by itself when the ragdoll goes.
+    XLIONCORE_API bool           HangRagdoll( ragdoll& Ragdoll, int iBone, const xmath::fvec3& Left, const xanimation::hang_place& Place ) noexcept;
+    XLIONCORE_API void           LetRagdollGo( ragdoll& Ragdoll ) noexcept;
 }
 
 #endif

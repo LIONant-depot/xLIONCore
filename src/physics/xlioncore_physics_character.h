@@ -51,6 +51,7 @@ namespace xlioncore::physics
         float   m_MaxSupport        = 3.0f;     // x m g
         float   m_SlopeLimit        = 45.0f;    // deg
         float   m_JumpSpeed         = 4.0f;     // m/s
+        bool    m_bLegsLand         = false;    // (this step's: its drawn legs take a landing, Locomotion.LegsLand)
         float   m_JumpNow           = 0;        // (this step's: the clips' own when it has take-offs, SpeedsFromClips; 0: JumpSpeed)
         float   m_CrouchHeight      = 1.0f;     // m: the capsule's full height crouched (its bottom stays; Unreal's default 2 x 40 cm half height = 0.8 + radius)
         float   m_CrouchSpeed       = 0.5f;
@@ -350,11 +351,11 @@ namespace xlioncore::physics
         // (from the probe's start down to the ground: the sphere's touch point's height - its centre stops short of an edge it touches off to
         // the side, by up to its radius)
         const float Dist = bHit ? (Rp > 0 ? float(P.y - H.m_Point.y) : H.m_Fraction * Reach) : Reach;
-        // LANDING ON CLIPS (JumpNow > 0: the set has take-offs and landings of its own): the clip's legs take the fall, so the body flies until its feet are down and
-        // stops there. Without such clips the ground spring takes it, from the probe's reach on: with both, it was down 19 cm early and sank 10 cm into the floor
-        const float Gap = Dist - Ride; bool bTouch = false;
+        // LANDING ON LEGS (JumpNow > 0: the set has take-offs and landings of its own; LegsLand: whatever its clips, the legs that are drawn give): they take the fall, so the body flies until its feet are down and
+        // stops there. Without them the ground spring takes it, from the probe's reach on: with both, it was down 19 cm early and sank 10 cm into the floor; an animal without a jump's clips sank as deep, and came up again 4 cm too high
+        const float Gap = Dist - Ride; bool bTouch = false; const bool bLegs = C.m_JumpNow > 0 || C.m_bLegsLand;
         if (!bHit || (C.m_JumpTimer > 0 && V.y > 0)) C.m_bFlying = true;
-        else if (C.m_bFlying && (C.m_JumpNow <= 0 || Gap <= std::max(0.0f, -V.y) * Dt + 0.005f)) { C.m_bFlying = false; bTouch = C.m_JumpNow > 0 && H.m_Normal.y >= CosLimit && V.y < 0; }
+        else if (C.m_bFlying && (!bLegs || Gap <= std::max(0.0f, -V.y) * Dt + 0.005f)) { C.m_bFlying = false; bTouch = bLegs && H.m_Normal.y >= CosLimit && V.y < 0; }
         C.m_bGrounded = bHit && H.m_Normal.y >= CosLimit && C.m_JumpTimer <= 0 && !C.m_bFlying;
         C.m_bSliding = bHit && H.m_Normal.y < CosLimit && Dist < Ride + 0.05f;      // (touching ground too steep to stand on)
         C.m_GroundDistance = Dist - Start;                               // (the ORIGIN's height over the ground: 0 when the origin is the feet and it stands)

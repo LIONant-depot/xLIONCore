@@ -23,6 +23,7 @@
 #include "../resources/xlioncore_resources_api.h"
 #include "plugins/xgeom_static.plugin/source/xgeom_static.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_ragdoll_runtime.h"
+#include "dependencies/xAnimation/source/adapters/xanimation_ragdoll_hang.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_balancer.h"
 #include "dependencies/xAnimation/source/physical/xanimation_firmness.h"
 #include "dependencies/xAnimation/source/adapters/xanimation_gait.h"
@@ -84,6 +85,7 @@ namespace xlioncore::physics
         b3BodyId                    m_PullAnchor = b3_nullBodyId;   // the editor's hand (PullRagdollBody): a static anchor and a motor joint to the grabbed body
         b3JointId                   m_PullJoint  = b3_nullJointId;
         int                         m_PullBody   = -1;
+        xanimation::ragdoll_hang    m_Hang;                         // (HangRagdoll: what it hangs by)
         std::vector<double>         m_TrackErr;                     // per-joint squared error sum (rad^2) and the steps measured (the trace)
         int                         m_nTrack     = 0;
         std::vector<xanimation::rigid> m_TrackTarget;               // the body frames TrackRagdoll last aimed at (the steps that follow pull toward them)
@@ -400,7 +402,7 @@ namespace xlioncore::physics
                 if (pLoco && pLoco->m_ActionSpeed != 1) Move = Move * std::max(0.0f, pLoco->m_ActionSpeed);     // (an action's momentum: the animation's)
                 // THE CLIP LEADS (Animation.ClipLead): a start or a stop clip carries the body at the clip's own speed, so its lean comes with the
                 // speed change and not after it. On the ground only; the velocity is already a person's, so it is held to it hard
-                C.m_JumpNow = C.m_bClipSpeeds && pLoco ? pLoco->m_ClipJump : 0.0f;
+                C.m_JumpNow = C.m_bClipSpeeds && pLoco ? pLoco->m_ClipJump : 0.0f; C.m_bLegsLand = pLoco && pLoco->m_bLegsLand;
                 if (pLoco && (pLoco->m_bGuide || C.m_bGuided))
                 {
                     pLoco->m_bAir = !C.m_bGrounded && !C.m_bSliding && !pLoco->m_bGuide;

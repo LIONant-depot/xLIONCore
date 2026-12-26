@@ -30,6 +30,7 @@ namespace xlioncore
                                                         // controller walks and runs at them, SpeedsFromClips; not saved)
         float           m_ClipJump = 0;                 // (and how fast up its take-off clips are thrown: it jumps as high as they do; not saved)
         float           m_ClipLow = 0;                  // (and how fast its crouched clips go; 0: it has none; not saved)
+        bool            m_bLegsLand = false;            // (written by the animation: the legs it draws take a landing's blow. The body then flies until its feet are down and stops there, no ground spring under it; not saved)
         bool            m_bLow = false;                 // (written by the character controller: it is crouched, or going down; not saved)
         float           m_ActionSpeed = 1;              // (written by the animation: an action's MOMENTUM on the travel - the character controller's Move x this;
                                                         // a strike from a run slows it, a shove carries it; not saved)

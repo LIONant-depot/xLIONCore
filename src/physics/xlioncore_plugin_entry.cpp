@@ -249,7 +249,7 @@ namespace xlioncore::physics
         (void)b3World_OverlapAABB(pSystem->m_Backend.World(), b3AABB{ { Min.m_X, Min.m_Y, Min.m_Z }, { Max.m_X, Max.m_Y, Max.m_Z } }, QueryFilter(true), [](b3ShapeId Shape, void* p) -> bool
         {
             auto& C = *static_cast<ctx*>(p); if (b3Shape_IsSensor(Shape)) return true;
-            const auto Body = b3Shape_GetBody(Shape); seen_shape S; S.m_Entity = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(b3Body_GetUserData(Body))); S.m_bLoose = b3Body_GetType(Body) == b3_dynamicBody;
+            const auto Body = b3Shape_GetBody(Shape); seen_shape S; S.m_Entity = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(b3Body_GetUserData(Body))); S.m_bLoose = b3Body_GetType(Body) == b3_dynamicBody; S.m_bPart = physics::SolidPartOf(Shape) >= 0;
             const auto V = [](const b3Vec3& v) noexcept { return xmath::fvec3(v.x, v.y, v.z); }; const auto X = b3Body_GetPosition(Body); const auto R = b3Body_GetRotation(Body); const xmath::fvec3 P(float(X.x), float(X.y), float(X.z)); const xmath::fquat Q(R.v.x, R.v.y, R.v.z, R.s); xmath::fvec3 Pt[8];
             switch (b3Shape_GetType(Shape))
             {

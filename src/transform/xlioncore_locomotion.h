@@ -6,6 +6,7 @@
 // the renderer's Animation component). The game writes Move (and Face); an Animation on this entity or on a child of it reads them (its Move
 // in the world, FaceMove, or Face) and writes FeetVelocity: the clip's root motion this update as a world velocity (warped and matched). A game
 // that moves a physics body holds the body to FeetVelocity: the body goes where the feet go, and the feet do not slide.
+#include <array>
 #include "dependencies/xECSV2/src/xecs.h"
 #include "dependencies/xmath/source/xmath.h"
 #include "../game/xlioncore_game.h"
@@ -43,6 +44,9 @@ namespace xlioncore
         xmath::fvec3    m_GuideAt       {0, 0, 0};      // where on the path, from where the body was as it began, world
         xmath::fvec3    m_GuideVel      {0, 0, 0};      // and how fast
         bool            m_bAir = false;                 // (written by the character controller: nothing under the feet; not saved)
+        // AS LONG AS IT LOOKS: what of an animal is solid besides its capsule (trunk, chest, neck, head), from the body's place, world axes; laid along the drawn body at every update. None for a person. Not saved
+        struct solid_part { xmath::fvec3 m_A{ 0, 0, 0 }, m_B{ 0, 0, 0 }; float m_Radius = 0; };
+        std::array<solid_part, 4> m_Solid{}; int m_nSolid = 0;
         std::string     m_Layer;                        // an UPPER-BODY action, by its clip's name, over whatever the legs do ("Name" or "Name,Bone"; the bone
                                                         // it starts at, a name or a role as "<spine>" - the default); the game clears it to ask again
         std::vector<std::pair<std::string, float>> m_Inputs;    // the Locomotion States' inputs by name (the game or a visual script writes them)

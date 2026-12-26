@@ -409,6 +409,8 @@ namespace xlioncore::physics
                     StepGuided(C, Body.m_BodyId, pLoco->m_bGuide, pLoco->m_GuideSerial, pLoco->m_GuideAt, pLoco->m_GuideVel);
                     if (pLoco->m_bGuide) { pLoco->m_DriveT = 0; C.m_bJumpRequest = false; return; }
                 }
+                C.m_bLong = pLoco && pLoco->m_nSolid > 0;
+                if (pLoco) LaySolid(Body.m_BodyId, std::span<const locomotion::solid_part>(pLoco->m_Solid.data(), std::size_t(std::clamp(pLoco->m_nSolid, 0, 4))));
                 const bool bDrive = pLoco && pLoco->m_DriveT > 0;
                 if (bDrive) pLoco->m_DriveT -= Dt;
                 if (bDrive && C.m_bGrounded && !bJump)

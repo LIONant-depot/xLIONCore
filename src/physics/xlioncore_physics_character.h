@@ -18,6 +18,7 @@
 #include "dependencies/xECSV2/src/xecs.h"
 #include "dependencies/xmath/source/xmath.h"
 #include "plugins/xscript_module.plugin/source/Runtime/xscript_registration.h"
+#include "dependencies/xLIONCore/src/transform/xlioncore_locomotion.h"
 #include <box3d/box3d.h>
 #include <cstdlib>
 #include <cstdio>
@@ -98,6 +99,7 @@ namespace xlioncore::physics
         float                   m_BodyMass        = 0;          // kg: the body's mass as the solver has it (read only)          // N: the feet's horizontal push this step (read only)      // on ground steeper than SlopeLimit: no support, no control (the reference controller's SLIDING)
         xmath::fvec3            m_TakeoffVelocity {0, 0, 0};    // the ground's velocity when it left it: air control is relative to it (a jump off a moving platform keeps its speed)      // a scripted jump (Player off): jumps once when grounded, then clears
         bool                    m_bLocked         = false;
+        bool                    m_bLong = false, m_bHeightHeld = false;    // (runtime) it has long parts (locomotion::m_Solid); its legs hold its height, so that nothing can push it up or down
         // static friction with the base (Tomas 2026-12-06, gym record 193: at the moving platform's reversal it slid 1.16 m/s on it):
         // the ground point's velocity last step, to follow the ground's acceleration (only while on the same ground body both steps)
         xmath::fvec3            m_PrevGroundVelocity {0, 0, 0};
@@ -213,6 +215,49 @@ namespace xlioncore::physics
     inline constexpr std::uint64_t kProjectileMaskBits    = ~(1ull << 62);
     inline constexpr std::uint64_t kCarrierCategoryBit = 1ull << 62;     // a CharacterController's capsule: its ONLY category bit (Box3D's default is all ones), so feet casts skip categoryBits == this
 
+    // AS LONG AS IT LOOKS (Locomotion.Solid): the parts of an animal that its upright capsule leaves out, as shapes of the same body. The body never turns, so they are laid anew as the animal turns: only a part that went more than
+    // a centimetre, because a shape that is moved loses its contacts and finds them again. They weigh nothing, and what looks for "the capsule" does not look at them
+    inline constexpr char s_SolidPart[4]{};
+    inline int SolidPartOf(b3ShapeId Shape) noexcept { const auto* p = static_cast<const char*>(b3Shape_GetUserData(Shape)); return p >= s_SolidPart && p < s_SolidPart + 4 ? int(p - s_SolidPart) : -1; }
+    inline int CapsulesOf(b3BodyId Body, b3ShapeId (&Out)[8]) noexcept { int n = b3Body_GetShapes(Body, Out, 8), k = 0; for (int i = 0; i < n; ++i) if (SolidPartOf(Out[i]) < 0) Out[k++] = Out[i]; return k; }
+    inline void LaySolid(b3BodyId Body, std::span<const locomotion::solid_part> Parts) noexcept
+    {
+        b3ShapeId Sh[8], Has[4]; bool bHas[4]{}; const int n = b3Body_GetShapes(Body, Sh, 8); b3Filter F{}; bool bOwn = false;
+        for (int i = 0; i < n; ++i) if (const int k = SolidPartOf(Sh[i]); k >= 0) { Has[k] = Sh[i]; bHas[k] = true; } else if (!bOwn) { F = b3Shape_GetFilter(Sh[i]); bOwn = true; }
+        if (!bOwn) return;
+        for (int k = 0; k < 4; ++k)
+        {
+            const bool bWant = k < int(Parts.size()) && Parts[std::size_t(k)].m_Radius > 0.01f;
+            if (!bWant) { if (bHas[k]) b3DestroyShape(Has[k], false); continue; }
+            const auto& P = Parts[std::size_t(k)]; const b3Capsule To{ { P.m_A.m_X, P.m_A.m_Y, P.m_A.m_Z }, { P.m_B.m_X, P.m_B.m_Y, P.m_B.m_Z }, P.m_Radius };
+            if (!bHas[k])
+            {
+                const b3MassData Md = b3Body_GetMassData(Body); b3ShapeDef D = b3DefaultShapeDef(); D.userData = const_cast<char*>(&s_SolidPart[k]); D.density = 0; D.updateBodyMass = false; D.baseMaterial.friction = 0; D.baseMaterial.restitution = 0; D.filter = F;
+                b3CreateCapsuleShape(Body, &D, &To); b3Body_SetMassData(Body, Md); continue;
+            }
+            // (they are seen and met by whatever sees and meets its capsule)
+            if (const auto Hf = b3Shape_GetFilter(Has[k]); Hf.categoryBits != F.categoryBits || Hf.maskBits != F.maskBits || Hf.groupIndex != F.groupIndex) b3Shape_SetFilter(Has[k], F, true);
+            const auto Is = b3Shape_GetCapsule(Has[k]); const auto Far = [](const b3Vec3& a, const b3Vec3& b) { return std::max({ std::fabs(a.x - b.x), std::fabs(a.y - b.y), std::fabs(a.z - b.z) }); };
+            if (std::max({ Far(Is.center1, To.center1), Far(Is.center2, To.center2), std::fabs(Is.radius - To.radius) }) > 0.01f) b3Shape_SetCapsule(Has[k], &To);
+        }
+    }
+
+    // One of its long parts rests against an edge, which then pushes up or down as well as away: a fox turning beside a post was lifted 18 cm, its head on the post's rim
+    inline bool SolidLifts(b3BodyId Body) noexcept
+    {
+        b3ContactData Cd[16]; const int n = b3Body_GetContactData(Body, Cd, 16);
+        for (int i = 0; i < n; ++i) if (SolidPartOf(Cd[i].shapeIdA) >= 0 || SolidPartOf(Cd[i].shapeIdB) >= 0)
+            for (int k = 0; k < Cd[i].manifoldCount; ++k) if (Cd[i].manifolds[k].pointCount > 0 && std::fabs(Cd[i].manifolds[k].normal.y) > 0.1f) return true;
+        return false;
+    }
+
+    // Its height is its legs' alone: the solver moves it aside only. (An edge under the snout threw a fox 41 cm up in a tenth of a second: set back every step, the push came again in the next)
+    inline void HoldHeight(character_controller& C, b3BodyId Body, bool bHold) noexcept
+    {
+        if (bHold == C.m_bHeightHeld) return;
+        auto L = b3Body_GetMotionLocks(Body); L.linearY = bHold; b3Body_SetMotionLocks(Body, L); C.m_bHeightHeld = bHold;
+    }
+
     // GUIDED (Locomotion.Guide): the body follows the animation's path, colliding with nothing and weightless; at its end both come back.
     // The path's own velocity carries it and its place only corrects: the place is sampled on frames, not steps, and would shake it
     inline void StepGuided(character_controller& C, b3BodyId Body, bool bGuide, std::uint32_t Serial, const xmath::fvec3& At, const xmath::fvec3& Vel) noexcept
@@ -221,7 +266,8 @@ namespace xlioncore::physics
         const b3Pos O = b3Body_GetPosition(Body);
         if (bGuide != C.m_bGuided)
         {
-            b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
+            HoldHeight(C, Body, false);
+            b3ShapeId Sh[8]; const int n = b3Body_GetShapes(Body, Sh, 8);
             for (int i = 0; i < n; ++i)
             {
                 b3Filter F = b3Shape_GetFilter(Sh[i]); if (bGuide && i == 0) C.m_GuideMask = F.maskBits;
@@ -249,7 +295,7 @@ namespace xlioncore::physics
             const b3MassData Md = b3Body_GetMassData(Body);
             b3MotionLocks L{}; L.angularX = L.angularY = L.angularZ = true; b3Body_SetMotionLocks(Body, L); C.m_bLocked = true;
             b3Body_SetMassData(Body, Md);
-            b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
+            b3ShapeId Sh[8]; const int n = CapsulesOf(Body, Sh);
             for (int i = 0; i < n; ++i) { b3Filter F = b3Shape_GetFilter(Sh[i]); F.categoryBits = kCarrierCategoryBit; F.maskBits &= ~kRagdollCategoryBit; b3Shape_SetFilter(Sh[i], F, false); b3Shape_SetFriction(Sh[i], 0); }
             // (no friction: it floats over the ground and the drive below is its grip; with it a man stepping out of a runner's way took the runner along)
             // (nor do its ground probe and its headroom ray, which take this mask, meet anyone's body parts: a man being kicked stepped up onto the kicker's leg, 4 cm a step)
@@ -266,7 +312,7 @@ namespace xlioncore::physics
         // crouch (the one gap against Unreal's CharacterMovementComponent): the capsule's upper sphere comes down so its full height is
         // CrouchHeight, its bottom stays; standing back up waits for room overhead (a ray up the length it would grow, from its top)
         {
-            b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
+            b3ShapeId Sh[8]; const int n = CapsulesOf(Body, Sh);
             for (int i = 0; i < n; ++i)
             {
                 if (b3Shape_GetType(Sh[i]) != b3_capsuleShape) continue;
@@ -291,7 +337,7 @@ namespace xlioncore::physics
         // and the ray starts at the capsule's middle (the origin may be at the feet, on the ground: a ray from there sees nothing)
         float Bottom = 1e9f, Top = -1e9f, Radius = 0;
         {
-            b3ShapeId Sh[4]; const int n = b3Body_GetShapes(Body, Sh, 4);
+            b3ShapeId Sh[8]; const int n = CapsulesOf(Body, Sh);
             for (int i = 0; i < n; ++i)
                 if (b3Shape_GetType(Sh[i]) == b3_capsuleShape)
                 {
@@ -323,8 +369,8 @@ namespace xlioncore::physics
                     H.m_Skip[H.m_nSkip++] = B3_ID_EQUALS(A, Body) ? Bb : A;
                 }
         }
-        b3ShapeId Own[1]; b3QueryFilter F = b3DefaultQueryFilter();
-        if (b3Body_GetShapes(Body, Own, 1) == 1) { const b3Filter Sf = b3Shape_GetFilter(Own[0]); F.categoryBits = Sf.categoryBits; F.maskBits = Sf.maskBits; }
+        b3ShapeId Own[8]; b3QueryFilter F = b3DefaultQueryFilter();
+        if (CapsulesOf(Body, Own) >= 1) { const b3Filter Sf = b3Shape_GetFilter(Own[0]); F.categoryBits = Sf.categoryBits; F.maskBits = Sf.maskBits; }
         // the ground probe: a sphere of 0.98 x the capsule's radius swept down from its middle (the reference controller's SphereCast): a ray
         // fell off a ledge while the capsule's rim was still over it, and missed a step's edge; the hit's normal is the ground's
         const float Reach = Ride + C.m_ProbeLength, Sweep = std::max(0.0f, Reach - Rp);
@@ -377,6 +423,14 @@ namespace xlioncore::physics
         {
             if (bGroundDynamic) { const float Mg = b3Body_GetMass(Ground); b3Body_ApplyLinearImpulse(Ground, b3Vec3{ 0, m * Mg / std::max(1e-3f, m + Mg) * std::min(0.0f, V.y - Vg.y), 0 }, H.m_Point, true); }      // (it lands on it: what it came down with)
             b3Body_SetTransform(Body, b3Pos{ O.x, O.y - std::max(Gap, -0.05f), O.z }, b3Body_GetRotation(Body)); V.y = Vg.y; b3Body_SetLinearVelocity(Body, V);
+        }
+        // (a long body: held at its height by its legs, an edge can only push it away. On level ground at all times, before anything touches it; on a slope or a step while an edge does)
+        const bool bHold = C.m_bLong && bHit && !C.m_bFlying && C.m_JumpTimer <= 0 && !bJump && !bTouch && ((std::fabs(Gap) < 0.01f && H.m_Normal.y > 0.999f && std::fabs(Vg.y) < 0.01f) || SolidLifts(Body));
+        HoldHeight(C, Body, bHold);
+        if (bHold)
+        {
+            V.y = 0; b3Body_SetLinearVelocity(Body, V);
+            if (std::fabs(Gap) > 0.001f) b3Body_SetTransform(Body, b3Pos{ O.x, O.y - std::clamp(Gap / 3, -2 * Dt, 2 * Dt), O.z }, b3Body_GetRotation(Body));
         }
         C.m_GroundVelocity = C.m_bGrounded ? xmath::fvec3(Vg.x, Vg.y, Vg.z) : xmath::fvec3(0, 0, 0);
         // static friction with the base: on the same ground as last step, its change of velocity is an acceleration the planted feet follow

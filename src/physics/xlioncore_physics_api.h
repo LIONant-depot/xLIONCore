@@ -97,7 +97,7 @@ namespace xlioncore::physics
     // What stands around, as boxes seen from above, for who walks between them: every solid shape that touches the box from Min to Max, how low it begins and how high it ends. Upright things lie as they are turned; what is tilted
     // is as wide as its corners are. bLoose: it can be pushed over. Tilt: how far its flattest side is from level (rad): a ramp of a static body is ground. bMesh: a mesh, or heights: only the box round all of it (a room's walls are
     // not told apart). No sensors, no ragdoll's parts. Returns how many there are (writes up to MaxOut)
-    struct seen_shape { std::uint64_t m_Entity = 0; xmath::fvec3 m_At{ 0, 0, 0 }; float m_HalfX = 0, m_HalfZ = 0, m_Yaw = 0, m_Low = 0, m_High = 0, m_Tilt = 0; bool m_bLoose = false, m_bMesh = false; };
+    struct seen_shape { std::uint64_t m_Entity = 0; xmath::fvec3 m_At{ 0, 0, 0 }; float m_HalfX = 0, m_HalfZ = 0, m_Yaw = 0, m_Low = 0, m_High = 0, m_Tilt = 0; bool m_bPart = false /*one of an animal's solid parts, not its capsule*/, m_bLoose = false, m_bMesh = false; };
     XLIONCORE_API int ShapesAround( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Min, const xmath::fvec3& Max, seen_shape* pOut, int MaxOut ) noexcept;
     // The same in a world that is not running, an editor's: from the collider components the bodies will be made from (as CastRayColliders)
     XLIONCORE_API int ShapesAroundColliders( xecs::game_mgr::instance& GameMgr, const xmath::fvec3& Min, const xmath::fvec3& Max, seen_shape* pOut, int MaxOut ) noexcept;

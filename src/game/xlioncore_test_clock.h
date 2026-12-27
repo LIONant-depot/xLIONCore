@@ -62,4 +62,12 @@ namespace xlioncore::test_clock
         return std::chrono::steady_clock::time_point{} + std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(1000.0 + TestClockSeconds()));
     }
     inline double Tick() noexcept { return TestClockTick(); }
+
+    // the time between two frames, s. The clock counts whole nanoseconds, so 1/60 s comes out a hair short or a hair long: a game that steps at 1/60 missed a step in its first frames, and
+    // which frame that was hung on how long the program had been open. The same course came out in three ways (2026-12-27). A frame of the test clock is exactly its 1/n s
+    inline float SecondsBetween(std::chrono::steady_clock::time_point Last, std::chrono::steady_clock::time_point Now, double Frame) noexcept
+    {
+        const double Dt = std::chrono::duration<double>(Now - Last).count();
+        return static_cast<float>(Frame > 0 && Dt > Frame - 1e-7 && Dt < Frame + 1e-7 ? Frame : Dt);
+    }
 }

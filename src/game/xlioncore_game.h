@@ -153,7 +153,7 @@ namespace xlioncore
         void Run() noexcept
         {
             const auto Now = test_clock::Now();       // (a fixed-step test run: exactly one frame's dt - xlioncore_test_clock.h)
-            const float Dt = m_LastTick.time_since_epoch().count() == 0 ? game_time::kDefaultFixedDeltaTime : std::chrono::duration<float>(Now - m_LastTick).count();
+            const float Dt = m_LastTick.time_since_epoch().count() == 0 ? game_time::kDefaultFixedDeltaTime : test_clock::SecondsBetween(m_LastTick, Now, test_clock::FrameDt());
             m_LastTick = Now;
             if (m_Time.m_bPaused) return;
             m_Time.Advance(Dt);

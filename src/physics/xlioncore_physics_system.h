@@ -396,6 +396,7 @@ namespace xlioncore::physics
                     }
                     else if (pLoco->m_bLocked) { pLoco->m_Face = xmath::fvec3(0, 0, 0); pLoco->m_bLocked = false; }
                 }
+                if (pLoco) pLoco->m_Stick = C.m_bPlayer || !pLoco->m_Course.empty() ? Move : xmath::fvec3(0, 0, 0);
                 if (pLoco && pLoco->m_SteerT > 0) { pLoco->m_SteerT -= Dt; Move = pLoco->m_Steer; pLoco->m_Move = Move; pLoco->m_Face = pLoco->m_SteerFace; pLoco->m_bSteered = true; }     // (the last steps to an action's place)
                 else if (pLoco && pLoco->m_bSteered) { pLoco->m_bSteered = false; if (!pLoco->m_bLocked) pLoco->m_Face = xmath::fvec3(0, 0, 0); }
                 if (C.m_bJumpRequest) bJump = !C.m_bJumpHeld;           // (a script's jump: a press this step, released the next)

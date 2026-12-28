@@ -69,6 +69,7 @@ namespace xlioncore
         // THE LAST STEPS: an action the player holds that needs an exact place (a partner's ledge) walks it there, a step away or two; the stick is not asked to
         xmath::fvec3    m_Steer{ 0, 0, 0 }, m_SteerFace{ 0, 0, 0 };     // (m/s, world; the way to face there; not saved)
         float           m_SteerT = 0;                   // (s it is still asked: the animation asks it again each frame; not saved)
+        xmath::fvec3    m_Stick{ 0, 0, 0 };             // (what the player, or the Course, asks meanwhile, m/s, world: a push on it can end the walk; not saved)
         bool            m_bSteered = false;             // (the Face is the last steps'; not saved)
         float           m_DrivePush = 1;                // (x the character's own acceleration, push and grip while the Drive holds: a kick's lunge is not the stick's 8 m/s^2; not saved)
         static std::uint32_t ButtonOf(std::string_view N) noexcept

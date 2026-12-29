@@ -540,13 +540,17 @@ namespace xlioncore::physics
         }
         if (!bInput && C.m_bGrounded)       // (standing, shoved by a moving body - a platform, a crate, a pendulum: the feet give, it does not brace
         {                                   // against it - braced, the platform's edge rode the capsule's round bottom up on top of it, job 640)
+            // By how much lighter the other one is it does brace: a horse of 500 kg slid 1.3 m aside, as on ice, before a person who walked into it. As heavy, heavier, or a platform (no mass): it gives, as before.
+            // XLION_CHAR_BRACE=0 (diag): it always gives
+            static const bool s_Brace = [] { const char* p = std::getenv("XLION_CHAR_BRACE"); return !p || *p != '0'; }(); float Holds = 1;
             b3ContactData Cd[8]; const int nC = b3Body_GetContactData(Body, Cd, 8);
             for (int i = 0; i < nC; ++i)
             {
                 const b3ShapeId Other = B3_ID_EQUALS(b3Shape_GetBody(Cd[i].shapeIdA), Body) ? Cd[i].shapeIdB : Cd[i].shapeIdA;
                 if (B3_ID_EQUALS(Other, H.m_Shape) || Cd[i].manifoldCount == 0 || Cd[i].manifolds[0].pointCount == 0) continue;
-                if (b3Body_GetType(b3Shape_GetBody(Other)) != b3_staticBody) { Fh = xmath::fvec3(0, 0, 0); break; }
+                if (const auto By = b3Shape_GetBody(Other); b3Body_GetType(By) != b3_staticBody) { const float M = b3Body_GetMass(By); Holds = std::min(Holds, s_Brace && M > 0 ? std::max(0.0f, 1 - M / m) : 0.0f); }
             }
+            Fh = Fh * Holds;
         }
         if (C.m_bSliding || C.m_StaggerLeft > 0) Fh = xmath::fvec3(0, 0, 0);     // (sliding; or staggering after a hit)                  // (on a too-steep slope: no control - it slides; legs do not push into it)
         Force.x += Fh.m_X; Force.z += Fh.m_Z; C.m_PushForce = Fh.Length();

@@ -302,7 +302,9 @@ namespace xlioncore::physics
         for (int Iteration = 0; Iteration < 5; ++Iteration)       // (Box3D's sample: collide, solve the planes, cast what is left; until it settles)
         {
             C.m_Planes.clear();
-            b3World_CollideMover(World, P, &Mover, b3DefaultQueryFilter(), [](b3ShapeId S, const b3PlaneResult* pR, int n, void* p) -> bool
+            // (QueryFilter(true): a ragdoll's parts are not walls to its capsule - a Supported ragdoll's kinematic hips pushed the capsule that
+            // carries its animation, and the two ran away together, 150 m in 6 s in the Walking Gym, 2026-12-30; dynamic parts were skipped already)
+            b3World_CollideMover(World, P, &Mover, QueryFilter(true), [](b3ShapeId S, const b3PlaneResult* pR, int n, void* p) -> bool
             {
                 if (b3Body_GetType(b3Shape_GetBody(S)) == b3_dynamicBody || b3Shape_IsSensor(S)) return true;
                 for (int i = 0; i < n; ++i) static_cast<ctx*>(p)->m_Planes.push_back({ pR[i].plane, FLT_MAX, 0.0f, true });
@@ -313,7 +315,7 @@ namespace xlioncore::physics
                 C.m_Planes.push_back({ { { E.m_Normal.m_X, E.m_Normal.m_Y, E.m_Normal.m_Z }, E.m_Offset - (E.m_Normal.m_X * Moved.x + E.m_Normal.m_Y * Moved.y + E.m_Normal.m_Z * Moved.z) }, FLT_MAX, 0.0f, true });
             const b3Vec3 Want{ float(Target.x - P.x), float(Target.y - P.y), float(Target.z - P.z) };
             auto D = b3SolvePlanes(Want, C.m_Planes.data(), int(C.m_Planes.size())).delta;
-            const float F = b3World_CastMover(World, P, &Mover, D, b3DefaultQueryFilter(), [](b3ShapeId S, void*) -> bool { return b3Body_GetType(b3Shape_GetBody(S)) != b3_dynamicBody && !b3Shape_IsSensor(S); }, nullptr);
+            const float F = b3World_CastMover(World, P, &Mover, D, QueryFilter(true), [](b3ShapeId S, void*) -> bool { return b3Body_GetType(b3Shape_GetBody(S)) != b3_dynamicBody && !b3Shape_IsSensor(S); }, nullptr);
             D = b3Vec3{ D.x * F, D.y * F, D.z * F };
             P = b3Pos{ P.x + D.x, P.y + D.y, P.z + D.z };
             if (D.x * D.x + D.y * D.y + D.z * D.z < 1e-8f) break;

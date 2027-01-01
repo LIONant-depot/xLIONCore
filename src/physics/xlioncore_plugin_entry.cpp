@@ -519,9 +519,31 @@ namespace xlioncore::physics
             const auto Root = Box.m_Bodies[0];
             if (b3Body_GetType(Root) != b3_kinematicBody) b3Body_SetType(Root, b3_kinematicBody);
             b3Body_SetTargetTransform(Root, b3MakeWorldTransform(xanimation::ToB3(Cur[0])), Dt, true);
+            // (a body turned more than 100 deg off its animated self is put back on it: a walker's foot caught a step's edge, turned round 160 to
+            // 180 deg, and its spring, which pulls the short way round, held it so to the lane's end - the Walking Gym, 2027-01-02)
+            static const bool s_bUnflip = [] { char* p = nullptr; std::size_t n = 0; const bool b = !(_dupenv_s(&p, &n, "XLION_RAGDOLL_UNFLIP") == 0 && p && *p == '0'); std::free(p); return b; }();
+            if (s_bUnflip)
+                for (std::size_t i = 1; i < Box.m_Bodies.size() && i < Cur.size(); ++i)
+                {
+                    const auto Id = Box.m_Bodies[i]; if (b3Body_GetType(Id) != b3_dynamicBody) continue;
+                    const auto Now = xanimation::FromB3(b3Body_GetTransform(Id)); auto D = Now.m_Q.ConjugateCopy() * Cur[i].m_Q;
+                    if (std::fabs(D.m_W) < 0.6428f)     // (cos 50 deg: the turn between them is over 100 deg)
+                    {
+                        b3Body_SetTransform(Id, b3Pos{ Cur[i].m_P.m_X, Cur[i].m_P.m_Y, Cur[i].m_P.m_Z }, xanimation::ToB3(Cur[i].m_Q));
+                        const auto V = (Cur[i].m_P - Prev[i].m_P) * (1.0f / Dt); b3Body_SetLinearVelocity(Id, xanimation::ToB3(V.Length() < 20.0f ? V : xmath::fvec3(0, 0, 0))); b3Body_SetAngularVelocity(Id, b3Vec3{ 0, 0, 0 });
+                    }
+                }
         }
         // XLION_RAGDOLL_NO_SELF=1 (a narrowing experiment): the ragdoll's bodies stop colliding with each other (one negative group)
         static const bool s_bNoSelf = [] { char* p = nullptr; std::size_t n = 0; const bool b = _dupenv_s(&p, &n, "XLION_RAGDOLL_NO_SELF") == 0 && p && *p && *p != '0'; std::free(p); return b; }();
+        // (a held-up ragdoll, the one that walks: its own bodies pass each other, each ragdoll its own group. Walking, its feet and shins struck each
+        // other and the Walking Gym's feet turned 30 to 50 deg off, 2027-01-02. XLION_RAGDOLL_SELF=1: as before)
+        static const bool s_bSelf = [] { char* p = nullptr; std::size_t n = 0; const bool b = _dupenv_s(&p, &n, "XLION_RAGDOLL_SELF") == 0 && p && *p == '1'; std::free(p); return b; }();
+        if (!s_bSelf && !s_bNoSelf && P.m_bSupported && R.m_nTrack == 0 && R.m_StepN == 0)
+        {
+            const int Grp = -int(1000 + ((reinterpret_cast<std::uintptr_t>(&R) >> 4) & 0x3FFFFFF));
+            for (auto Id : Box.m_Bodies) { b3ShapeId Sh[8]; const int n = b3Body_GetShapes(Id, Sh, 8); for (int k = 0; k < n; ++k) { auto F = b3Shape_GetFilter(Sh[k]); F.groupIndex = Grp; b3Shape_SetFilter(Sh[k], F, true); } }
+        }
         if (s_bNoSelf && R.m_nTrack == 0 && R.m_StepN == 0)
             for (auto Id : Box.m_Bodies)
             {
